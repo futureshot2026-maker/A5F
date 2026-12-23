@@ -1,4 +1,5 @@
 import * as SecureStore from 'expo-secure-store';
+import { Platform } from 'react-native';
 
 export const API_URL = process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:3000';
 const TOKEN_KEY = 'a5f_token';
@@ -18,10 +19,16 @@ export type Order = {
 };
 
 let memoryToken: string | null = null;
-export async function loadToken() { memoryToken = await SecureStore.getItemAsync(TOKEN_KEY); return memoryToken; }
+// SecureStore has no web implementation, so web (dev/preview only) falls back to localStorage.
+const store = {
+  get: async (k: string) => (Platform.OS === 'web' ? globalThis.localStorage?.getItem(k) ?? null : SecureStore.getItemAsync(k)),
+  set: async (k: string, v: string) => { if (Platform.OS === 'web') globalThis.localStorage?.setItem(k, v); else await SecureStore.setItemAsync(k, v); },
+  del: async (k: string) => { if (Platform.OS === 'web') globalThis.localStorage?.removeItem(k); else await SecureStore.deleteItemAsync(k); },
+};
+export async function loadToken() { memoryToken = await store.get(TOKEN_KEY); return memoryToken; }
 export async function saveToken(t: string | null) {
   memoryToken = t;
-  if (t) await SecureStore.setItemAsync(TOKEN_KEY, t); else await SecureStore.deleteItemAsync(TOKEN_KEY);
+  if (t) await store.set(TOKEN_KEY, t); else await store.del(TOKEN_KEY);
 }
 
 export class ApiError extends Error {
