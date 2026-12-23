@@ -1,6 +1,6 @@
-# قائمة تحقق إصدار تطبيق وصل (Wasal) — Apple App Store و Google Play
+# قائمة تحقق إصدار تطبيق إلك (Elak) — Apple App Store و Google Play
 
-هذه القائمة تغطي خطوات نشر تطبيق **وصل (Wasal)** إلى المتجرين. لم يُنفَّذ أي من هذه الخطوات فعليًا (لا بناء سحابي، لا تسجيل دخول، لا إنشاء حسابات) — هذا مستند تجهيزي فقط. كل عنصر يتطلب حساب مطوّر حقيقي ومعلومات مملوكة للمالك، وتم وضع علامة **[يتطلب المالك]** على كل خطوة لا يمكن لوكيل آلي إتمامها.
+هذه القائمة تغطي خطوات نشر تطبيق **إلك (Elak)** إلى المتجرين. لم يُنفَّذ أي من هذه الخطوات فعليًا (لا بناء سحابي، لا تسجيل دخول، لا إنشاء حسابات) — هذا مستند تجهيزي فقط. كل عنصر يتطلب حساب مطوّر حقيقي ومعلومات مملوكة للمالك، وتم وضع علامة **[يتطلب المالك]** على كل خطوة لا يمكن لوكيل آلي إتمامها.
 
 راجع أيضًا:
 - `/home/jwan/delivery-workspace/SPEC_PALESTINE.md` — المواصفة الملزمة لنطاق المنتج.
@@ -29,10 +29,10 @@
 1. تسجيل الدخول إلى https://appstoreconnect.apple.com بحساب Apple Developer نشط.
 2. "My Apps" → "+" → "New App":
    - **Platform**: iOS
-   - **Name**: اسم ظاهر في المتجر (مثال: "Wasal - وصل" أو حسب ما يقرره المالك بعد التأكد من توفر الاسم وعدم تعارضه مع علامة تجارية؛ `SPEC_PALESTINE.md` يوضح أن الاسم "Wasal/وصل" **لم يُتحقق من توفره كاسم تجاري أو كاسم متجر بعد**).
+   - **Name**: اسم ظاهر في المتجر (مثال: "Elak - إلك" أو حسب ما يقرره المالك بعد التأكد من توفر الاسم وعدم تعارضه مع علامة تجارية؛ `SPEC_PALESTINE.md` يوضح أن الاسم "Elak/إلك" **لم يُتحقق من توفره كاسم تجاري أو كاسم متجر بعد**).
    - **Primary Language**: العربية (افتراضي حسب نطاق التطبيق).
-   - **Bundle ID**: يجب إنشاؤه أولًا في https://developer.apple.com/account/resources/identifiers → Identifiers → "+" بنفس القيمة الموجودة في `mobile/app.json` (`ios.bundleIdentifier`)، وهي حاليًا **`com.wasal.delivery` (معرّف نائب/placeholder)**. على المالك استبداله بمعرّف يملك صلاحية النطاق العكسي له فعليًا (مثل `com.yourcompany.wasal`) وتحديثه في `app.json` قبل أي بناء.
-   - **SKU**: أي معرف داخلي فريد، مثال `wasal-delivery-ios`.
+   - **Bundle ID**: يجب إنشاؤه أولًا في https://developer.apple.com/account/resources/identifiers → Identifiers → "+" بنفس القيمة الموجودة في `mobile/app.json` (`ios.bundleIdentifier`)، وهي حاليًا **`com.elak.delivery` (معرّف نائب/placeholder)**. على المالك استبداله بمعرّف يملك صلاحية النطاق العكسي له فعليًا (مثل `com.yourcompany.elak`) وتحديثه في `app.json` قبل أي بناء.
+   - **SKU**: أي معرف داخلي فريد، مثال `elak-delivery-ios`.
 3. تعبئة "App Information": الفئة (Food & Drink)، التصنيف العمري (Age Rating questionnaire)، جهة الاتصال.
 4. تعبئة "App Privacy" (Nutrition Label): مسودة الإجابات جاهزة في `store/apple-app-privacy.md` (الموقع الجغرافي أمامي فقط، رقم الهاتف، البريد الإلكتروني). راجعها وطابقها مع السلوك الفعلي في `server/` و`mobile/` وقت التعبئة الفعلية — هذا إقرار قانوني لا يُقدَّم هنا نيابة عن المالك.
 5. رفع لقطات شاشة (iPhone 6.7" إلزامية على الأقل) بعد توفر تصميم واجهة حقيقي (JWA-40/JWA-41).
@@ -47,7 +47,7 @@
    - **App name**: نفس الاسم المستخدم في iOS للاتساق.
    - **Default language**: العربية.
    - **App or game**: App. **Free or paid**: Free (الدفع داخل التطبيق كاش عند الاستلام فقط، لا توجد مشتريات داخل التطبيق حاليًا).
-   - **Package name**: يجب أن يطابق `android.package` في `mobile/app.json`، وهو حاليًا **`com.wasal.delivery` (نائب/placeholder)** — لا يمكن تغييره بعد أول رفع، لذا يجب على المالك اختيار القيمة النهائية قبل أول `eas submit`.
+   - **Package name**: يجب أن يطابق `android.package` في `mobile/app.json`، وهو حاليًا **`com.elak.delivery` (نائب/placeholder)** — لا يمكن تغييره بعد أول رفع، لذا يجب على المالك اختيار القيمة النهائية قبل أول `eas submit`.
 3. "Policy" → "App content": تعبئة Data Safety form (مسودة الإجابات في `store/google-data-safety.md`)، Content rating questionnaire (مسودة في `store/content-rating.md`)، Target audience، Ads declaration (لا توجد إعلانات حاليًا)، Government apps declaration (لا).
 4. "Store listing": وصف قصير/طويل بالعربية والإنجليزية (المسودة في `store/listing/google-play-ar.md` و`store/listing/google-play-en.md`)، أيقونة 512×512، رسم غلاف (feature graphic) 1024×500، لقطات شاشة (هاتف إلزامية).
 5. "App access": إذا احتاج المراجع تسجيل دخول، يجب توفير **حساب مراجعة تجريبي** (انظر القسم 6 أدناه).
@@ -75,7 +75,7 @@
 1. **[يتطلب المالك]** تسجيل الدخول: `npx eas-cli@latest login` (يتطلب حساب Expo).
 2. **[يتطلب المالك]** ربط المشروع بمشروع EAS فعلي: `npx eas-cli@latest init` من داخل `mobile/` — هذا يملأ `extra.eas.projectId` في `app.json` تلقائيًا (حاليًا قيمة نائبة `REPLACE-WITH-EAS-PROJECT-ID`).
 3. تأكد من تحديث `mobile/app.json`:
-   - `ios.bundleIdentifier` و`android.package` بقيم نهائية يملكها المالك (وليس `com.wasal.delivery`).
+   - `ios.bundleIdentifier` و`android.package` بقيم نهائية يملكها المالك (وليس `com.elak.delivery`).
    - `ios.buildNumber` و`android.versionCode` — تم ضبطهما على `"1"` و`1` كبداية؛ بما أن `eas.json` يفعّل `"autoIncrement": true` لبروفايل `production`، ستزيد EAS هذه القيم تلقائيًا في كل بناء إنتاجي لاحق، فلا حاجة لتعديلها يدويًا بعد أول بناء.
 4. بناء اختباري داخلي (APK/Simulator build، لا يحتاج حساب متجر):
    ```bash
@@ -129,8 +129,8 @@
 
 ## 8. عناصر إضافية قبل الإرسال الفعلي [يتطلب المالك]
 
-- [ ] استبدال جميع المعرّفات النائبة (`com.wasal.delivery`, `REPLACE-WITH-EAS-PROJECT-ID`, عناوين API) بقيم حقيقية مملوكة للمالك.
-- [ ] التحقق من توفر اسم "Wasal / وصل" كاسم متجر وعدم تعارضه مع علامة تجارية مسجّلة (لم يُتحقق من ذلك بعد — ملاحظة من `SPEC_PALESTINE.md`).
+- [ ] استبدال جميع المعرّفات النائبة (`com.elak.delivery`, `REPLACE-WITH-EAS-PROJECT-ID`, عناوين API) بقيم حقيقية مملوكة للمالك.
+- [ ] التحقق من توفر اسم "Elak / إلك" كاسم متجر وعدم تعارضه مع علامة تجارية مسجّلة (لم يُتحقق من ذلك بعد — ملاحظة من `SPEC_PALESTINE.md`).
 - [ ] استبدال أيقونة/شاشة البداية/الأيقونة المتكيّفة (adaptive icon) — **ملفات `mobile/assets/*.png` الحالية هي أيقونة Expo الافتراضية التجريبية (رمز "A" أزرق مع دوائر إرشادية)**، وليست تصميمًا حقيقيًا للعلامة. هذا بند JWA-41 المنفصل ولم يكتمل وقت كتابة هذا الملف.
 - [ ] نشر سياسة الخصوصية والشروط (AR/EN) على رابط فعلي بعد مراجعة محامٍ مرخّص (المسودات في `store/legal/`)، وإدخال الرابط في كلا لوحتي المتجر.
 - [x] واجهة API لحذف/تجهيل الحساب (`DELETE /me`) موجودة الآن في `server/src/app.js` (أُنجزت ضمن JWA-39، تم التحقق منها بتشغيل `npm test` — 19/19 ناجحة). **لا يزال مطلوبًا**: زر "حذف الحساب" داخل واجهة التطبيق نفسه (`mobile/`) يستدعي هذه الواجهة — لم يُتحقق من وجوده في واجهة المستخدم بعد (مسار JWA-40)، وكلا المتجرين يشترط أن يكون الحذف متاحًا من داخل التطبيق وليس فقط عبر API.

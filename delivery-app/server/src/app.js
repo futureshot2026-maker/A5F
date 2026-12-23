@@ -83,7 +83,7 @@ export function buildApp({ db = openDb(), jwtSecret = process.env.JWT_SECRET } =
     db.exec('BEGIN');
     try {
       db.prepare(`UPDATE users SET email=?, name=?, phone=NULL, password_hash=?, restaurant_id=NULL, is_deleted=1, deleted_at=datetime('now') WHERE id=?`)
-        .run(`deleted-${id}@deleted.wasal.local`, 'مستخدم محذوف', bcrypt.hashSync(`deleted-${id}-${Date.now()}`, 10), id);
+        .run(`deleted-${id}@deleted.elak.local`, 'مستخدم محذوف', bcrypt.hashSync(`deleted-${id}-${Date.now()}`, 10), id);
       if (req.user.role === 'customer') {
         // de-identify the delivery details of this customer's past orders; round
         // coordinates to ~1.1km so area-level stats still work without pinpointing a home

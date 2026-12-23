@@ -5,7 +5,7 @@ Play Console before pasting.
 
 ## App name (30 characters max)
 ```
-Wasal: Food Delivery
+Elak: Food Delivery
 ```
 (Working name only — not verified as available/trademark-clear; owner must
 check before submission.)
@@ -18,7 +18,7 @@ Order food, pay cash on delivery. Palestine, Arabic & English.
 
 ## Full description (4000 characters max)
 ```
-Wasal (وصل) is a food delivery app built for Palestine.
+Elak (إلك) is a food delivery app built for Palestine.
 
 Browse restaurants in your city and order dishes like falafel, shawarma,
 maqluba, knafeh, mansaf, pizza, and burgers — menus and pricing are set by
@@ -27,7 +27,7 @@ each restaurant in Israeli new shekels (₪).
 HOW IT WORKS
 • Create an account with your name, email, and phone number.
 • Browse restaurants near you and add items to your cart.
-• Place your order and pay cash on delivery — Wasal does not charge your
+• Place your order and pay cash on delivery — Elak does not charge your
   card.
 • Follow your order's status in the app as it moves from placed, to
   accepted, to preparing, to on the way, to delivered.
@@ -35,9 +35,9 @@ HOW IT WORKS
   it.
 
 FOR COURIERS
-Wasal is also how independent couriers pick up delivery work. Sign up as a
+Elak is also how independent couriers pick up delivery work. Sign up as a
 courier, go online when you want to work, and claim available orders in
-your area. Your location is only shared with Wasal while you have the app
+your area. Your location is only shared with Elak while you have the app
 open and are online for deliveries — never in the background.
 
 LANGUAGES
@@ -47,7 +47,7 @@ language at any time from within the app.
 SUPPORT
 Report a problem or contact support directly from the app.
 
-Wasal currently supports cash on delivery only. Card payments are not yet
+Elak currently supports cash on delivery only. Card payments are not yet
 available.
 
 This is an early release. Some cities and restaurants shown in the app are

@@ -1,7 +1,7 @@
-# Wasal (وصل) — Palestine-only food delivery app: product spec for the team
+# Elak (إلك) — Palestine-only food delivery app: product spec for the team
 
-App name: **Wasal / وصل** (working name; trademark and store-name availability NOT verified — owner must check).
-Bundle/package id placeholder: `com.wasal.delivery` (owner must replace with an id they control).
+App name: **Elak / إلك** (working name; trademark and store-name availability NOT verified — owner must check).
+Bundle/package id placeholder: `com.elak.delivery` (owner must replace with an id they control).
 
 ## Scope
 - Palestine only. Currency ILS (₪, shekel). Languages: Arabic (default, RTL) and English, with a manual language switch inside the app (persisted), not only device locale.

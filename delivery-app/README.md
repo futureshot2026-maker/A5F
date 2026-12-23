@@ -1,4 +1,4 @@
-# Wasal (وصل) — food delivery for Palestine
+# Elak (إلك) — food delivery for Palestine
 
 Monorepo: `server/` (REST API, Node 22, Fastify, SQLite) and `mobile/` (Expo / React Native app for customers and couriers, EN + AR).
 

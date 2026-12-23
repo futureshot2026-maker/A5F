@@ -1,4 +1,4 @@
-# نشر خادم وصل (Wasal) — `server/`
+# نشر خادم إلك (Elak) — `server/`
 
 هذا الدليل خطوات نشر خادم الـ API إلى بيئة إنتاج حقيقية. **لم يُنفَّذ أي نشر فعلي ولا تسجيل دخول إلى أي مزوّد استضافة في هذه الجلسة** — هذا توثيق تجهيزي فقط، يتبع القاعدة الصارمة في `SPEC_PALESTINE.md` ("لا تنفذ أي بناء سحابي ولا تسجيل دخول").
 
@@ -13,8 +13,8 @@
 | `NODE_ENV` | نعم | يجب ضبطه على `production`. يفعّل تحققات أمان صارمة: يرفض `JWT_SECRET` الفارغ، يمنع `seed.js` من إنشاء حسابات تجريبية، ويطلب `PAYMENT_PROVIDER` لأي عملية دفع بالبطاقة. | `production` |
 | `JWT_SECRET` | **نعم، إلزامي** | سر توقيع رموز JWT. `server/src/app.js` يرمي خطأ ويرفض الإقلاع إن كان فارغًا و`NODE_ENV=production`. يجب أن يكون عشوائيًا طويلًا (32+ بايت) وليس كلمة مرور يسهل تخمينها. | أنشئه بـ: `openssl rand -base64 48` |
 | `PORT` | لا (افتراضي 3000) | المنفذ الذي يستمع عليه Fastify. معظم مزوّدي الاستضافة (Fly.io، Railway) يضبطونه تلقائيًا عبر متغيّر بيئة يُمرَّر لهذا الاسم. | `3000` |
-| `DB_PATH` | **نعم** | مسار ملف قاعدة بيانات SQLite. بدون ضبطه يُستخدم `./data.sqlite` (مسار نسبي داخل حاوية Docker/VM قد يُفقد عند إعادة النشر). **يجب أن يشير إلى تخزين دائم (persistent volume)**، وإلا تُفقد كل الطلبات والحسابات عند كل إعادة نشر. | `/data/wasal/data.sqlite` |
-| `CORS_ORIGIN` | يُستحسن | قائمة نطاقات مفصولة بفواصل يُسمح لها بالاتصال. بدون ضبطه يُسمح لأي أصل (`origin: true`) — مقبول في التطوير فقط، **يجب تقييده في الإنتاج** لنطاقات التطبيق الفعلية فقط. | `https://api.wasal.example,https://admin.wasal.example` |
+| `DB_PATH` | **نعم** | مسار ملف قاعدة بيانات SQLite. بدون ضبطه يُستخدم `./data.sqlite` (مسار نسبي داخل حاوية Docker/VM قد يُفقد عند إعادة النشر). **يجب أن يشير إلى تخزين دائم (persistent volume)**، وإلا تُفقد كل الطلبات والحسابات عند كل إعادة نشر. | `/data/elak/data.sqlite` |
+| `CORS_ORIGIN` | يُستحسن | قائمة نطاقات مفصولة بفواصل يُسمح لها بالاتصال. بدون ضبطه يُسمح لأي أصل (`origin: true`) — مقبول في التطوير فقط، **يجب تقييده في الإنتاج** لنطاقات التطبيق الفعلية فقط. | `https://api.elak.example,https://admin.elak.example` |
 | `PAYMENT_PROVIDER` | فقط إذا فُعِّل الدفع بالبطاقة | بدون ضبطه في الإنتاج، أي طلب دفع بالبطاقة يُرفض بأمان (`card_payments_not_configured`) — وهذا هو السلوك المطلوب حاليًا لأن الدفع بالبطاقة مطفأ افتراضيًا (نقدًا عند الاستلام فقط عند الإطلاق، راجع `SPEC_PALESTINE.md`). **لا تضبط Stripe هنا** — Stripe غير متاح عمومًا للتجار الفلسطينيين؛ أي بوابة دفع فعلية تتطلب تنفيذ مزوّد جديد يطابق الواجهة في `server/src/payments.js` أولًا. | اتركه غير مضبوط حتى تنفيذ بوابة محلية فعلية |
 
 ### قالب جاهز
@@ -22,7 +22,7 @@
 # .env على الخادم (لا يُرفع إلى git؛ استخدم أسرار مزوّد الاستضافة بدلًا من ملف .env في الإنتاج إن أمكن)
 NODE_ENV=production
 PORT=3000
-DB_PATH=/data/wasal/data.sqlite
+DB_PATH=/data/elak/data.sqlite
 JWT_SECRET=REPLACE-WITH-OUTPUT-OF-openssl-rand--base64-48
 CORS_ORIGIN=https://REPLACE-WITH-YOUR-MOBILE-APP-OR-ADMIN-ORIGIN
 # PAYMENT_PROVIDER=   # اتركه فارغًا حتى تنفيذ بوابة دفع محلية حقيقية
@@ -50,21 +50,21 @@ CORS_ORIGIN=https://REPLACE-WITH-YOUR-MOBILE-APP-OR-ADMIN-ORIGIN
 
 ### أ) نسخة متّسقة عبر أداة sqlite3 (موصى به، لا يوقف الخادم)
 ```bash
-sqlite3 /data/wasal/data.sqlite ".backup '/backups/wasal-$(date +%F-%H%M).sqlite'"
+sqlite3 /data/elak/data.sqlite ".backup '/backups/elak-$(date +%F-%H%M).sqlite'"
 ```
 هذا الأمر يأخذ لقطة متّسقة حتى أثناء الكتابة المتزامنة، بفضل آلية `.backup` المخصصة في SQLite.
 
 ### ب) جدولة تلقائية (cron، مثال يومي الساعة 3 صباحًا بتوقيت فلسطين)
 ```cron
-0 3 * * * sqlite3 /data/wasal/data.sqlite ".backup '/backups/wasal-$(date +\%F).sqlite'" && find /backups -name 'wasal-*.sqlite' -mtime +14 -delete
+0 3 * * * sqlite3 /data/elak/data.sqlite ".backup '/backups/elak-$(date +\%F).sqlite'" && find /backups -name 'elak-*.sqlite' -mtime +14 -delete
 ```
 يحتفظ بآخر 14 يومًا محليًا؛ **يُستحسن أيضًا رفع النسخ إلى تخزين خارجي** (S3-compatible، Backblaze B2، إلخ) حتى لا يُفقد كل شيء إذا تعطّل القرص نفسه — هذا الجزء لم يُجهَّز هنا لأنه يتطلب اختيار مزوّد وحساب فعليين من المالك.
 
 ### استعادة
 ```bash
 # أوقف الخادم أولًا لتفادي الكتابة فوق نسخة قديمة أثناء الاستعادة
-cp /backups/wasal-2026-12-20.sqlite /data/wasal/data.sqlite
-rm -f /data/wasal/data.sqlite-wal /data/wasal/data.sqlite-shm   # إجبار إعادة إنشاء WAL نظيفة
+cp /backups/elak-2026-12-20.sqlite /data/elak/data.sqlite
+rm -f /data/elak/data.sqlite-wal /data/elak/data.sqlite-shm   # إجبار إعادة إنشاء WAL نظيفة
 ```
 
 **لم يُختبر إجراء الاستعادة فعليًا في هذه الجلسة.**

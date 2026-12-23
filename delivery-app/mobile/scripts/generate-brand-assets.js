@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 /**
- * Generates the Wasal / وصل store/app assets in mobile/assets from a hand-written
+ * Generates the Elak / إلك store/app assets in mobile/assets from a hand-written
  * SVG mark — no external image files, screenshots, or third-party logos involved.
  *
  * The mark: two interlocking pill-shaped rings (dark ink + gold), evoking the
- * meaning of "Wasal / وصل" (to connect / to arrive) — a courier reaching a customer.
+ * meaning of "Elak / إلك" ("for you" in Palestinian Arabic) — a delivery made for the customer. NOTE: the placeholder glyph predates the rename; replace with the final logo.
  *
  * Brand colors (from SPEC_PALESTINE.md): ink #16160F, gold #C98A2B, cream #F7F4EE.
  *

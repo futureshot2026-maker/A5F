@@ -1,7 +1,7 @@
-# store/ — Wasal (وصل) app store content
+# store/ — Elak (إلك) app store content
 
 Drafts for Apple App Store + Google Play Store listings, legal texts, and
-privacy disclosures for **Wasal / وصل**, a Palestine-only food delivery app.
+privacy disclosures for **Elak / إلك**, a Palestine-only food delivery app.
 Written against `/home/jwan/delivery-workspace/SPEC_PALESTINE.md`.
 
 **Everything here is a draft.** Legal texts (`legal/`) explicitly require
@@ -34,7 +34,7 @@ only covers listing copy, legal drafts, and privacy/rating disclosures.
 This task (JWA-42) ran in parallel with three sibling tasks still
 `in_progress` at the time of writing: JWA-39 (server: ILS, Palestinian phone
 validation + required phone, cash-only flag, `DELETE /me` account deletion,
-`POST /reports`), JWA-40 (mobile: Wasal branding, RTL, persisted language
+`POST /reports`), JWA-40 (mobile: Elak branding, RTL, persisted language
 switch, account-deletion screen, support/report screen, required phone field
 at registration), JWA-41 (store assets + screenshot copy), JWA-43 (release
 config + checklist). The privacy/data-safety documents in this folder

@@ -1,7 +1,7 @@
 # Google Play "Data safety" section — draft answers
 
 For the "Data safety" form in Play Console. This file is the reference/
-working draft, written to match what the Wasal app and server actually do
+working draft, written to match what the Elak app and server actually do
 (see `../TEAM_LOG.md` for the code read that grounds these answers, and
 `README.md` "Open dependencies" for what to re-verify before the real
 submission).
@@ -60,7 +60,7 @@ free-text/description fields of the form:
   restaurant fulfilling the order and the courier delivering it.
 - A courier's name, phone number, and live location (while actively
   delivering) are visible to the customer they are delivering to.
-- None of this is shared outside the Wasal platform itself.
+- None of this is shared outside the Elak platform itself.
 
 ## Is all of this data encrypted in transit?
 
@@ -82,7 +82,7 @@ hard-deleted, for the reasons explained in the privacy policy.
 
 - Google's Data Safety form distinguishes "collected" (leaves the device)
   from "processed on device". Everything above is collected (sent to the
-  Wasal API), not merely processed locally.
+  Elak API), not merely processed locally.
 - Re-answer "is this data required or optional" per field based on the
   final registration form — this draft assumes name, email, and phone are
   all required, matching the spec and JWA-39/40's scope, not the

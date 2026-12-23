@@ -2,7 +2,7 @@
 
 For the "App Privacy" section in App Store Connect. Answer these exact
 questions there; this file is the reference/working draft, written to match
-what the Wasal app and server actually do (see `../TEAM_LOG.md` for the
+what the Elak app and server actually do (see `../TEAM_LOG.md` for the
 code read that grounds these answers, and `README.md` "Open dependencies"
 for what to re-verify before the real submission, since some of this
 depends on sibling tasks JWA-39/JWA-40 landing as specified).

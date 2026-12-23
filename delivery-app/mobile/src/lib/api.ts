@@ -2,7 +2,7 @@ import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 
 export const API_URL = process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:3000';
-const TOKEN_KEY = 'wasal_token';
+const TOKEN_KEY = 'elak_token';
 
 export type Role = 'customer' | 'courier' | 'restaurant' | 'admin';
 export type User = { id: number; email: string; name: string; phone: string | null; role: Role; restaurant_id: number | null };

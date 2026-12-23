@@ -1,6 +1,6 @@
 # Brand asset generation script
 
-`generate-brand-assets.js` writes every Wasal / وصل store/app image into
+`generate-brand-assets.js` writes every Elak / إلك store/app image into
 `mobile/assets/` from a hand-written SVG mark defined inline in the script —
 no external image files, no design tool exports.
 
@@ -24,8 +24,8 @@ opaque. The script verifies this itself (see "Verification" below).
 
 Two interlocking pill-shaped rings — dark ink (`#16160F`) and gold
 (`#C98A2B`) — on a cream (`#F7F4EE`) background, reading as a link/connection
-glyph. It matches the literal meaning of "Wasal / وصل" (to connect / to
-arrive): a courier reaching a customer. Colors come from
+glyph. It is a placeholder from before the rename to "Elak / إلك" ("for you"); replace with the final logo.
+Colors come from
 `/home/jwan/delivery-workspace/SPEC_PALESTINE.md`'s required brand palette;
 nothing else in the file is configurable at runtime.
 
@@ -57,7 +57,7 @@ fails. This was run as part of JWA-41; see `TEAM_LOG.md` for the output.
 
 - It does not touch `app.json` — wiring the generated filenames into Expo's
   icon/adaptive-icon/splash config is out of scope here (tracked separately
-  under the Wasal branding work).
+  under the Elak branding work).
 - It does not validate the output against Apple/Google's automated asset
   checkers (App Store Connect, Play Console) — only against the
   width/height/alpha-channel rules described above.

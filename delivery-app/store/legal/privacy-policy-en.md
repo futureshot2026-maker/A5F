@@ -1,5 +1,5 @@
 > **DRAFT — NOT LEGAL ADVICE.** This is a plain-language draft written by an
-> engineering team to describe what the Wasal app actually does. It has
+> engineering team to describe what the Elak app actually does. It has
 > **not** been reviewed by a licensed lawyer and must not be published or
 > relied on as a final privacy policy until a lawyer qualified in the
 > relevant jurisdiction(s) has reviewed it — including the question of which
@@ -9,19 +9,19 @@
 > like `[COMPANY NAME]`, `[CONTACT EMAIL]`, and `[DATE]` must be filled in
 > before publishing.
 
-# Wasal (وصل) Privacy Policy — DRAFT
+# Elak (إلك) Privacy Policy — DRAFT
 
 Last updated: [DATE]
 
-This policy explains what personal data the Wasal mobile app and its
-backend service collect, why, and what choices you have. Wasal is a food
+This policy explains what personal data the Elak mobile app and its
+backend service collect, why, and what choices you have. Elak is a food
 delivery app that operates only in Palestine (West Bank and Gaza cities we
 support — see the app for the current list).
 
 ## 1. Who collects this data
 
-[COMPANY NAME], the operator of Wasal, collects the data described below
-when you use the Wasal app as a customer or as a courier. Restaurants
+[COMPANY NAME], the operator of Elak, collects the data described below
+when you use the Elak app as a customer or as a courier. Restaurants
 listed in the app are independent businesses, not [COMPANY NAME] — see the
 Terms of Service for how order data is shared with them.
 
@@ -52,7 +52,7 @@ Terms of Service for how order data is shared with them.
   enter plus its map coordinates), any notes you add for the restaurant,
   payment method, and the order's status history (placed, accepted,
   preparing, on the way, delivered, or cancelled).
-- Wasal currently supports **cash on delivery only**. We do not collect or
+- Elak currently supports **cash on delivery only**. We do not collect or
   store card numbers, and no card-payment provider currently has access to
   your data through this app.
 
@@ -146,7 +146,7 @@ deletion by emailing [CONTACT EMAIL].
 
 ## 9. Children
 
-Wasal is not directed at children. We do not knowingly collect data from
+Elak is not directed at children. We do not knowingly collect data from
 children under 13 (or the age of digital consent in your location, if
 higher). If you believe a child has created an account, contact us at
 [CONTACT EMAIL] so we can remove it.

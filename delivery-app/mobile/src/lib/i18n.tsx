@@ -6,7 +6,7 @@ export type Lang = 'ar' | 'en';
 type Dict = Record<string, string>;
 
 const en: Dict = {
-  appName: 'Wasal', welcome: 'Hungry? We deliver.', login: 'Log in', register: 'Create account', email: 'Email', password: 'Password (min 8)', name: 'Full name',
+  appName: 'Elak', welcome: 'Hungry? We deliver.', login: 'Log in', register: 'Create account', email: 'Email', password: 'Password (min 8)', name: 'Full name',
   phone: 'Phone number', phoneHint: 'Palestinian mobile, e.g. +970599123456 or +972599123456',
   iAmCustomer: 'I want to order', iAmCourier: 'I want to deliver', logout: 'Log out',
   restaurants: 'Restaurants', orders: 'Orders', account: 'Account', search: 'Search restaurants',
@@ -32,7 +32,7 @@ const en: Dict = {
   myAccount: 'My account',
 };
 const ar: Dict = {
-  appName: 'وصل', welcome: 'جائع؟ نوصّل لك.', login: 'تسجيل الدخول', register: 'إنشاء حساب', email: 'البريد الإلكتروني', password: 'كلمة المرور (8 أحرف على الأقل)', name: 'الاسم الكامل',
+  appName: 'إلك', welcome: 'جائع؟ نوصّل لك.', login: 'تسجيل الدخول', register: 'إنشاء حساب', email: 'البريد الإلكتروني', password: 'كلمة المرور (8 أحرف على الأقل)', name: 'الاسم الكامل',
   phone: 'رقم الهاتف', phoneHint: 'رقم فلسطيني، مثال: ‎+970599123456‎ أو ‎+972599123456‎',
   iAmCustomer: 'أريد أن أطلب', iAmCourier: 'أريد التوصيل', logout: 'تسجيل الخروج',
   restaurants: 'المطاعم', orders: 'الطلبات', account: 'حسابي', search: 'ابحث عن مطعم',
@@ -59,7 +59,7 @@ const ar: Dict = {
 };
 const dicts: Record<Lang, Dict> = { en, ar };
 
-const LANG_KEY = 'wasal_lang';
+const LANG_KEY = 'elak_lang';
 const langStorage = {
   get: async (): Promise<string | null> => (Platform.OS === 'web' ? (globalThis.localStorage?.getItem(LANG_KEY) ?? null) : SecureStore.getItemAsync(LANG_KEY)),
   set: async (v: Lang) => { if (Platform.OS === 'web') globalThis.localStorage?.setItem(LANG_KEY, v); else await SecureStore.setItemAsync(LANG_KEY, v); },

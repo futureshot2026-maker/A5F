@@ -93,8 +93,8 @@ Capture each screen listed below at both sizes.
   spec only. Producing the actual PNGs requires `npx expo start` plus an iOS
   simulator (6.7") and an Android emulator/device, neither of which was run
   as part of this task.
-- Whether JWA-39 (server Palestine localization) and JWA-40 (mobile Wasal
+- Whether JWA-39 (server Palestine localization) and JWA-40 (mobile Elak
   branding/UI) have landed by the time screenshots are captured — recheck
-  those screens for ₪ pricing and Wasal branding before shooting.
+  those screens for ₪ pricing and Elak branding before shooting.
 - Final crop/safe-area framing and any status-bar/device-frame chrome stores
   may require — decide at capture time, on the real simulator output.

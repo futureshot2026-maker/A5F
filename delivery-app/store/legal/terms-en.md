@@ -6,18 +6,18 @@
 > engineering judgment. Placeholders like `[COMPANY NAME]`, `[CONTACT
 > EMAIL]`, and `[DATE]` must be filled in before publishing.
 
-# Wasal (وصل) Terms of Service — DRAFT
+# Elak (إلك) Terms of Service — DRAFT
 
 Last updated: [DATE]
 
 ## 1. Acceptance
 
-By creating an account or using the Wasal app, you agree to these Terms.
+By creating an account or using the Elak app, you agree to these Terms.
 If you do not agree, do not use the app.
 
-## 2. What Wasal is
+## 2. What Elak is
 
-Wasal is a technology platform that connects customers, independent
+Elak is a technology platform that connects customers, independent
 restaurants, and independent couriers in Palestine, so customers can order
 food for delivery. [COMPANY NAME] operates the app and backend service.
 Restaurants listed in the app are independent businesses responsible for
@@ -30,7 +30,7 @@ prepare, handle, or inspect the food.
   and phone number.
 - You are responsible for keeping your password confidential and for
   activity on your account.
-- Wasal is not directed at children; you must meet the minimum age for
+- Elak is not directed at children; you must meet the minimum age for
   entering into a contract under applicable law to create an account.
   [Exact minimum age needs legal confirmation for the relevant
   jurisdiction.]
@@ -44,7 +44,7 @@ prepare, handle, or inspect the food.
   shekels (₪).
 - A delivery fee is added to each order, calculated based on distance.
 - **Cash on delivery is currently the only payment method.** Pay the
-  courier in cash when your order arrives. Wasal does not process card
+  courier in cash when your order arrives. Elak does not process card
   payments at this time; if that changes, these Terms will be updated
   before card payments are offered.
 - You can cancel an order only while it is still in "Placed" status
@@ -70,7 +70,7 @@ terminate accounts that violate these Terms.
 If you register as a courier:
 - You choose when to go online and which available orders to claim; you
   are not required to accept any particular number of deliveries.
-- While you are online and available, Wasal shares your live location
+- While you are online and available, Elak shares your live location
   (foreground only) with the customer whose order you are delivering, so
   they can see delivery progress.
 - **Your legal relationship with [COMPANY NAME] (independent contractor,
@@ -89,7 +89,7 @@ If you register as a courier:
 
 ## 8. Disclaimers
 
-- Wasal does not guarantee the quality, safety, or accuracy of food
+- Elak does not guarantee the quality, safety, or accuracy of food
   prepared by restaurants, including allergen information. If you have
   food allergies or dietary restrictions, confirm directly with the
   restaurant before ordering.
