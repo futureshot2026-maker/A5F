@@ -1,6 +1,6 @@
 import { Link } from 'expo-router';
 import { useState } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, Text, View } from 'react-native';
+import { Image, KeyboardAvoidingView, Platform, ScrollView, Text, View } from 'react-native';
 import { ApiError } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { errText, useLang } from '../../lib/i18n';
@@ -22,6 +22,7 @@ export default function Login() {
         <Row style={{ marginBottom: 24, justifyContent: 'flex-end' }}>
           <Button kind="ghost" title={lang === 'ar' ? 'English' : 'العربية'} onPress={() => setLang(lang === 'ar' ? 'en' : 'ar')} />
         </Row>
+        <Image source={require('../../../assets/splash-icon.png')} resizeMode="contain" style={{ width: 160, height: 160, alignSelf: 'center', marginBottom: 4 }} accessibilityLabel={t('appName')} />
         <Text style={{ fontSize: 32, fontWeight: '900', color: colors.gold, marginBottom: 4 }}>{t('appName')}</Text>
         <H1>{t('welcome')}</H1>
         <Field label={t('email')} value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" autoComplete="email" />
