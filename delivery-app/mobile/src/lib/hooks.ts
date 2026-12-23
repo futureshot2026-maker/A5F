@@ -2,8 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import * as Location from 'expo-location';
 import { ApiError, api } from './api';
 
-// Madrid centre, used only when the user denies location permission.
-export const FALLBACK = { lat: 40.4168, lng: -3.7038 };
+// Ramallah/Al-Bireh centre (see server/src/palestine.js CITIES), used only
+// when the user denies location permission.
+export const FALLBACK = { lat: 31.9038, lng: 35.2034 };
 
 export function useLocation() {
   const [loc, setLoc] = useState<{ lat: number; lng: number } | null>(null);

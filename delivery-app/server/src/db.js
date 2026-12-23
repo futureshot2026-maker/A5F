@@ -13,6 +13,8 @@ export function openDb(path = process.env.DB_PATH || ':memory:') {
       phone TEXT,
       role TEXT NOT NULL CHECK (role IN ('customer','courier','restaurant','admin')),
       restaurant_id INTEGER,
+      is_deleted INTEGER NOT NULL DEFAULT 0,
+      deleted_at TEXT,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
     CREATE TABLE IF NOT EXISTS restaurants (
@@ -20,6 +22,7 @@ export function openDb(path = process.env.DB_PATH || ':memory:') {
       name TEXT NOT NULL,
       cuisine TEXT NOT NULL,
       description TEXT,
+      city_id TEXT NOT NULL DEFAULT 'ramallah',
       lat REAL NOT NULL,
       lng REAL NOT NULL,
       address TEXT NOT NULL,
@@ -75,6 +78,16 @@ export function openDb(path = process.env.DB_PATH || ':memory:') {
       order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
       status TEXT NOT NULL,
       actor_id INTEGER,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE TABLE IF NOT EXISTS reports (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      reporter_id INTEGER REFERENCES users(id),
+      contact_email TEXT,
+      category TEXT NOT NULL CHECK (category IN ('abuse','support','bug','other')),
+      message TEXT NOT NULL,
+      order_id INTEGER REFERENCES orders(id),
+      status TEXT NOT NULL DEFAULT 'open',
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
     CREATE TABLE IF NOT EXISTS courier_state (

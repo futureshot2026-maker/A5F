@@ -1,8 +1,37 @@
 {
-  "cli": { "version": ">= 12.0.0" },
-  "build": {
-    "preview": { "distribution": "internal", "env": { "EXPO_PUBLIC_API_URL": "https://REPLACE-WITH-YOUR-API-URL" } },
-    "production": { "env": { "EXPO_PUBLIC_API_URL": "https://REPLACE-WITH-YOUR-API-URL" } }
+  "cli": {
+    "version": ">= 12.0.0",
+    "appVersionSource": "local"
   },
-  "submit": { "production": {} }
+  "build": {
+    "development": {
+      "developmentClient": true,
+      "distribution": "internal",
+      "env": { "EXPO_PUBLIC_API_URL": "https://REPLACE-WITH-YOUR-DEV-API-URL" }
+    },
+    "preview": {
+      "distribution": "internal",
+      "channel": "preview",
+      "android": { "buildType": "apk" },
+      "env": { "EXPO_PUBLIC_API_URL": "https://REPLACE-WITH-YOUR-STAGING-API-URL" }
+    },
+    "production": {
+      "autoIncrement": true,
+      "channel": "production",
+      "env": { "EXPO_PUBLIC_API_URL": "https://REPLACE-WITH-YOUR-PRODUCTION-API-URL" }
+    }
+  },
+  "submit": {
+    "production": {
+      "ios": {
+        "appleId": "REPLACE-WITH-APPLE-ID-EMAIL",
+        "ascAppId": "REPLACE-WITH-APP-STORE-CONNECT-APP-ID",
+        "appleTeamId": "REPLACE-WITH-APPLE-TEAM-ID"
+      },
+      "android": {
+        "serviceAccountKeyPath": "REPLACE-WITH-PATH-TO-play-service-account.json",
+        "track": "internal"
+      }
+    }
+  }
 }

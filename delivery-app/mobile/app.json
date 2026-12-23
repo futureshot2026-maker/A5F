@@ -1,38 +1,69 @@
 {
   "expo": {
-    "name": "A5F Delivery",
-    "slug": "a5f-delivery",
+    "name": "Wasal",
+    "slug": "wasal-delivery",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
+    "locales": {
+      "ar": "./locales/ar.json",
+      "en": "./locales/en.json"
+    },
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "es.a5f.delivery"
+      "bundleIdentifier": "com.wasal.delivery",
+      "buildNumber": "1",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#F7F4EE",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "es.a5f.delivery"
+      "package": "com.wasal.delivery",
+      "versionCode": 1,
+      "permissions": [
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_FINE_LOCATION"
+      ],
+      "blockedPermissions": [
+        "ACCESS_BACKGROUND_LOCATION",
+        "RECORD_AUDIO",
+        "CAMERA",
+        "READ_CONTACTS",
+        "WRITE_CONTACTS"
+      ]
     },
     "web": {
       "favicon": "./assets/favicon.png"
     },
-    "scheme": "a5fdelivery",
+    "scheme": "wasaldelivery",
     "plugins": [
       "expo-router",
       "expo-secure-store",
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "Your location is used to find restaurants near you and to show your delivery progress."
+          "locationAlwaysAndWhenInUsePermission": false,
+          "locationAlwaysPermission": false,
+          "motionUsagePermission": false,
+          "isIosBackgroundLocationEnabled": false,
+          "isAndroidBackgroundLocationEnabled": false,
+          "locationWhenInUsePermission": "نحتاج موقعك لعرض المطاعم القريبة وإظهار تقدّم التوصيل (الموقع الأمامي فقط). / We use your location to show nearby restaurants and display delivery progress (foreground only)."
         }
       ]
-    ]
+    ],
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "REPLACE-WITH-EAS-PROJECT-ID"
+      }
+    }
   }
 }

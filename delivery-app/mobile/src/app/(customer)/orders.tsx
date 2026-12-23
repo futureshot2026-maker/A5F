@@ -2,10 +2,11 @@ import { Link } from 'expo-router';
 import { FlatList, Pressable, Text, View } from 'react-native';
 import { Order, money } from '../../lib/api';
 import { useApi } from '../../lib/hooks';
-import { t } from '../../lib/i18n';
+import { useLang } from '../../lib/i18n';
 import { Card, Muted, Row, colors } from '../../lib/ui';
 
 export default function Orders() {
+  const { t } = useLang();
   const { data } = useApi<{ orders: Order[] }>('/orders', 8000);
   const orders = data?.orders ?? [];
   return (

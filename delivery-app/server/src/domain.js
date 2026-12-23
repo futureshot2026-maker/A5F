@@ -26,10 +26,14 @@ export function haversineKm(aLat, aLng, bLat, bLng) {
 
 export const MAX_DELIVERY_KM = 8;
 
-// base 1.50 EUR + 0.50 EUR per km, rounded to 10 cents
+// Delivery fee in ILS: base 5 ₪ + 1.5 ₪/km, rounded to the nearest 0.50 ₪
+// (half-shekel) so cash change stays simple. `*_cents` fields in this
+// codebase hold ILS agorot (1/100 ₪), not euro/US cents — see server/src/palestine.js.
+const BASE_FEE_AGOROT = 500; // 5 ₪
+const PER_KM_AGOROT = 150; // 1.5 ₪ per km
 export function deliveryFeeCents(km) {
-  const raw = 150 + Math.round(km * 50);
-  return Math.round(raw / 10) * 10;
+  const raw = BASE_FEE_AGOROT + Math.round(km * PER_KM_AGOROT);
+  return Math.round(raw / 50) * 50;
 }
 
 export function etaMinutes(prepMinutes, km) {

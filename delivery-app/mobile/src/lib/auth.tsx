@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { api, loadToken, saveToken, User } from './api';
 
-type Ctx = { user: User | null; ready: boolean; login: (e: string, p: string) => Promise<void>; register: (b: { email: string; password: string; name: string; role: 'customer' | 'courier' }) => Promise<void>; logout: () => Promise<void> };
+type Ctx = { user: User | null; ready: boolean; login: (e: string, p: string) => Promise<void>; register: (b: { email: string; password: string; name: string; phone: string; role: 'customer' | 'courier' }) => Promise<void>; logout: () => Promise<void> };
 const AuthCtx = createContext<Ctx>(null as unknown as Ctx);
 export const useAuth = () => useContext(AuthCtx);
 

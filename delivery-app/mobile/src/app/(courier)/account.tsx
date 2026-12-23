@@ -1,16 +1,28 @@
+import { useRouter } from 'expo-router';
 import { Text, View } from 'react-native';
 import { useAuth } from '../../lib/auth';
-import { t } from '../../lib/i18n';
-import { Button, Muted, colors } from '../../lib/ui';
+import { useLang } from '../../lib/i18n';
+import { Button, Card, Muted, colors } from '../../lib/ui';
 
 export default function Account() {
   const { user, logout } = useAuth();
+  const { t } = useLang();
+  const router = useRouter();
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg, padding: 24 }}>
-      <Text style={{ fontSize: 22, fontWeight: '800' }}>{user?.name}</Text>
-      <Muted>{user?.email}</Muted>
+      <Card>
+        <Text style={{ fontSize: 22, fontWeight: '800' }}>{user?.name}</Text>
+        <Muted>{user?.email}</Muted>
+        {user?.phone ? <Muted>{user.phone}</Muted> : null}
+      </Card>
+      <View style={{ height: 8 }} />
+      <Button kind="ghost" title={t('language')} onPress={() => router.push('/settings/language')} />
+      <View style={{ height: 8 }} />
+      <Button kind="ghost" title={t('support')} onPress={() => router.push('/settings/support')} />
+      <View style={{ height: 8 }} />
+      <Button kind="ghost" title={t('logout')} onPress={logout} />
       <View style={{ height: 24 }} />
-      <Button title={t('logout')} kind="ghost" onPress={logout} />
+      <Button kind="danger" title={t('deleteAccount')} onPress={() => router.push('/settings/delete-account')} />
     </View>
   );
 }

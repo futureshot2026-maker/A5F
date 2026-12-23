@@ -3,19 +3,20 @@ import { useEffect, useRef, useState } from 'react';
 import { ScrollView, Switch, Text, View } from 'react-native';
 import { ApiError, Order, api, money } from '../../lib/api';
 import { FALLBACK, useApi } from '../../lib/hooks';
-import { errText, t } from '../../lib/i18n';
+import { errText, useLang } from '../../lib/i18n';
 import { Button, Card, ErrorText, Muted, Row, colors } from '../../lib/ui';
 
 type Avail = { id: number; status: string; restaurant: { name: string; address: string }; dest_line: string; delivery_fee_cents: number; to_restaurant_km: number | null };
 
 export default function CourierHome() {
+  const { t } = useLang();
   const [online, setOnline] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const sub = useRef<Location.LocationSubscription | null>(null);
   const avail = useApi<{ orders: Avail[] }>(online ? '/courier/available' : null, 6000);
   const mine = useApi<{ orders: Order[] }>('/orders', 6000);
 
-  const fail = (e: unknown) => setErr(errText(e instanceof ApiError ? e.code : 'unknown'));
+  const fail = (e: unknown) => setErr(errText(t, e instanceof ApiError ? e.code : 'unknown'));
 
   const toggle = async (v: boolean) => {
     setErr(null);

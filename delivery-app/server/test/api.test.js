@@ -15,13 +15,15 @@ function setup() {
   const login = async (email) => (await call('POST', '/auth/login', { body: { email, password: 'password-123' } })).body.token;
   return { app, db, call, login };
 }
-const near = { line: 'Calle Falsa 1', lat: 40.4170, lng: -3.7040 };
-const order = (extra = {}) => ({ restaurant_id: 1, items: [{ menu_item_id: 1, quantity: 1 }], address: near, payment_method: 'cash', ...extra });
+// Right next to restaurant 1 (فلافل الحارة, Ramallah) so these orders stay within MAX_DELIVERY_KM.
+const near = { line: 'شارع الإرسال، رام الله', lat: 31.9040, lng: 35.2036 };
+// Items default to a quantity that clears restaurant 1's 1500-agora (15 ₪) minimum order.
+const order = (extra = {}) => ({ restaurant_id: 1, items: [{ menu_item_id: 1, quantity: 3 }], address: near, payment_method: 'cash', ...extra });
 
-test('domain: fee, distance and transition rules', () => {
-  assert.equal(deliveryFeeCents(0), 150);
-  assert.equal(deliveryFeeCents(2), 250);
-  assert.ok(haversineKm(40.4168, -3.7038, 40.4200, -3.7000) < 1);
+test('domain: fee (ILS), distance and transition rules', () => {
+  assert.equal(deliveryFeeCents(0), 500); // 5 ₪ base
+  assert.equal(deliveryFeeCents(2), 800); // 5 + 2*1.5 = 8 ₪
+  assert.ok(haversineKm(31.9038, 35.2034, 31.9040, 35.2036) < 1);
   assert.equal(canTransition('placed', 'accepted', 'restaurant'), true);
   assert.equal(canTransition('placed', 'accepted', 'customer'), false);
   assert.equal(canTransition('delivered', 'cancelled', 'admin'), false);
@@ -29,51 +31,70 @@ test('domain: fee, distance and transition rules', () => {
 
 test('register, login, duplicate email, weak password, no self-service admin', async () => {
   const { call } = setup();
-  const r = await call('POST', '/auth/register', { body: { email: 'a@b.co', password: 'longenough1', name: 'A' } });
+  const r = await call('POST', '/auth/register', { body: { email: 'a@b.co', password: 'longenough1', name: 'A', phone: '+970599000111' } });
   assert.equal(r.status, 201); assert.equal(r.body.user.role, 'customer');
-  assert.equal((await call('POST', '/auth/register', { body: { email: 'A@B.co', password: 'longenough1', name: 'A' } })).status, 409);
-  assert.equal((await call('POST', '/auth/register', { body: { email: 'c@d.co', password: 'short', name: 'A' } })).status, 400);
-  const admin = await call('POST', '/auth/register', { body: { email: 'x@y.co', password: 'longenough1', name: 'X', role: 'admin' } });
+  assert.equal((await call('POST', '/auth/register', { body: { email: 'A@B.co', password: 'longenough1', name: 'A', phone: '+970599000222' } })).status, 409);
+  assert.equal((await call('POST', '/auth/register', { body: { email: 'c@d.co', password: 'short', name: 'A', phone: '+970599000333' } })).status, 400);
+  const admin = await call('POST', '/auth/register', { body: { email: 'x@y.co', password: 'longenough1', name: 'X', phone: '+970599000444', role: 'admin' } });
   assert.equal(admin.status, 400);
   assert.equal((await call('POST', '/auth/login', { body: { email: 'a@b.co', password: 'wrong-pass' } })).status, 401);
 });
 
 test('restaurants list is sorted by distance and flags undeliverable ones', async () => {
   const { call } = setup();
-  const r = await call('GET', '/restaurants?lat=40.4168&lng=-3.7038');
-  assert.equal(r.status, 200); assert.equal(r.body.restaurants[0].name, 'La Parrilla');
-  const far = await call('GET', '/restaurants?lat=41.5&lng=-3.0');
+  const r = await call('GET', '/restaurants?lat=31.9038&lng=35.2034');
+  assert.equal(r.status, 200); assert.equal(r.body.restaurants[0].name, 'فلافل الحارة');
+  const far = await call('GET', '/restaurants?lat=40.4168&lng=-3.7038'); // Madrid, far from every seeded restaurant
   assert.ok(far.body.restaurants.every((x) => x.deliverable === false));
+});
+
+test('GET /cities lists the configured Palestinian cities', async () => {
+  const { call } = setup();
+  const r = await call('GET', '/cities');
+  assert.equal(r.status, 200);
+  assert.ok(r.body.cities.length >= 9);
+  assert.ok(r.body.cities.some((c) => c.id === 'gaza'));
+  assert.ok(r.body.cities.every((c) => c.name_ar && c.name_en));
 });
 
 test('order placement: server-side pricing, validation and auth', async () => {
   const { call, login } = setup();
   assert.equal((await call('POST', '/orders', { body: order() })).status, 401);
   const t = await login('customer@demo.local');
-  const tampered = await call('POST', '/orders', { token: t, body: order({ items: [{ menu_item_id: 1, quantity: 1, price_cents: 1 }] }) });
+  const tampered = await call('POST', '/orders', { token: t, body: order({ items: [{ menu_item_id: 1, quantity: 3, price_cents: 1 }] }) });
   assert.equal(tampered.status, 201);
-  assert.equal(tampered.body.order.subtotal_cents, 1890); // client-sent price_cents is ignored
+  assert.equal(tampered.body.order.subtotal_cents, 1800); // client-sent price_cents is ignored; 3 * 600 agorot
 });
 
 test('order placement computes totals from the database', async () => {
   const { call, login } = setup();
   const t = await login('customer@demo.local');
-  const r = await call('POST', '/orders', { token: t, body: order({ items: [{ menu_item_id: 1, quantity: 1 }, { menu_item_id: 1, quantity: 1 }] }) });
+  const r = await call('POST', '/orders', { token: t, body: order({ items: [{ menu_item_id: 1, quantity: 2 }, { menu_item_id: 1, quantity: 1 }] }) });
   assert.equal(r.status, 201);
-  assert.equal(r.body.order.subtotal_cents, 3780);
-  assert.equal(r.body.order.total_cents, 3780 + r.body.order.delivery_fee_cents);
-  assert.equal(r.body.order.items.length, 1); assert.equal(r.body.order.items[0].quantity, 2);
+  assert.equal(r.body.order.subtotal_cents, 1800); // merged to quantity 3 * 600 agorot
+  assert.equal(r.body.order.total_cents, 1800 + r.body.order.delivery_fee_cents);
+  assert.equal(r.body.order.items.length, 1); assert.equal(r.body.order.items[0].quantity, 3);
 });
 
-test('rejects below-minimum, out-of-range, foreign menu item, closed restaurant, declined card', async () => {
+test('rejects below-minimum, outside-Palestine address, out-of-range, foreign menu item, closed restaurant', async () => {
   const { call, login, db } = setup();
   const t = await login('customer@demo.local');
-  assert.equal((await call('POST', '/orders', { token: t, body: order({ items: [{ menu_item_id: 3, quantity: 1 }] }) })).body.error, 'below_minimum_order');
-  assert.equal((await call('POST', '/orders', { token: t, body: order({ address: { line: 'Far away', lat: 41.5, lng: -3.0 } }) })).body.error, 'out_of_delivery_range');
-  assert.equal((await call('POST', '/orders', { token: t, body: order({ items: [{ menu_item_id: 4, quantity: 1 }] }) })).body.error, 'invalid_item');
-  assert.equal((await call('POST', '/orders', { token: t, body: order({ payment_method: 'card', card_token: 'tok_fail' }) })).status, 402);
+  assert.equal((await call('POST', '/orders', { token: t, body: order({ items: [{ menu_item_id: 1, quantity: 1 }] }) })).body.error, 'below_minimum_order');
+  assert.equal((await call('POST', '/orders', { token: t, body: order({ address: { line: 'Madrid', lat: 40.4168, lng: -3.7038 } }) })).body.error, 'address_outside_palestine');
+  // Hebron: inside Palestine but far from the Ramallah restaurant -> out of delivery range, not outside-Palestine
+  assert.equal((await call('POST', '/orders', { token: t, body: order({ address: { line: 'الخليل', lat: 31.5326, lng: 35.0998 } }) })).body.error, 'out_of_delivery_range');
+  assert.equal((await call('POST', '/orders', { token: t, body: order({ items: [{ menu_item_id: 4, quantity: 3 }] }) })).body.error, 'invalid_item'); // item 4 belongs to restaurant 2
   db.prepare('UPDATE restaurants SET is_open=0 WHERE id=1').run();
   assert.equal((await call('POST', '/orders', { token: t, body: order() })).body.error, 'restaurant_closed');
+});
+
+test('card payments are disabled by default (cash on delivery only)', async () => {
+  const { call, login } = setup();
+  const t = await login('customer@demo.local');
+  const r = await call('POST', '/orders', { token: t, body: order({ payment_method: 'card', card_token: 'tok_ok' }) });
+  assert.equal(r.status, 402);
+  assert.equal(r.body.error, 'payment_failed');
+  assert.equal(r.body.reason, 'card_payments_disabled');
 });
 
 test('full lifecycle: place -> accept -> prepare -> ready -> claim -> pickup -> deliver', async () => {
@@ -84,13 +105,13 @@ test('full lifecycle: place -> accept -> prepare -> ready -> claim -> pickup -> 
   assert.equal((await call('POST', `/orders/${id}/status`, { token: c, body: { status: 'accepted' } })).status, 409); // customer cannot accept
   for (const s of ['accepted', 'preparing', 'ready']) assert.equal((await call('POST', `/orders/${id}/status`, { token: r, body: { status: s } })).status, 200);
   assert.equal((await call('POST', `/courier/orders/${id}/claim`, { token: k })).body.error, 'go_online_first');
-  await call('POST', '/courier/state', { token: k, body: { online: true, lat: 40.4170, lng: -3.7040 } });
+  await call('POST', '/courier/state', { token: k, body: { online: true, lat: 31.9040, lng: 35.2036 } });
   assert.equal((await call('GET', '/courier/available', { token: k })).body.orders.length, 1);
   assert.equal((await call('POST', `/courier/orders/${id}/claim`, { token: k })).status, 200);
   assert.equal((await call('POST', `/orders/${id}/status`, { token: k, body: { status: 'picked_up' } })).status, 200);
-  await call('POST', '/courier/location', { token: k, body: { lat: 40.418, lng: -3.705 } });
+  await call('POST', '/courier/location', { token: k, body: { lat: 31.905, lng: 35.204 } });
   const tracked = await call('GET', `/orders/${id}`, { token: c });
-  assert.equal(tracked.body.order.courier.location.lat, 40.418);
+  assert.equal(tracked.body.order.courier.location.lat, 31.905);
   const done = await call('POST', `/orders/${id}/status`, { token: k, body: { status: 'delivered' } });
   assert.equal(done.body.order.payment_status, 'paid'); // cash collected
   assert.deepEqual(done.body.order.events.map((e) => e.status), ['placed', 'accepted', 'preparing', 'ready', 'picked_up', 'delivered']);
@@ -99,18 +120,18 @@ test('full lifecycle: place -> accept -> prepare -> ready -> claim -> pickup -> 
 
 test('only one courier can claim an order', async () => {
   const { call, login, db } = setup();
-  db.prepare("INSERT INTO users (email,password_hash,name,role) VALUES ('k2@demo.local',(SELECT password_hash FROM users WHERE id=1),'K2','courier')").run();
+  db.prepare("INSERT INTO users (email,password_hash,name,phone,role) VALUES ('k2@demo.local',(SELECT password_hash FROM users WHERE id=1),'K2','+970599222333','courier')").run();
   const [c, r, k1, k2] = [await login('customer@demo.local'), await login('restaurant1@demo.local'), await login('courier@demo.local'), await login('k2@demo.local')];
   const id = (await call('POST', '/orders', { token: c, body: order() })).body.order.id;
   await call('POST', `/orders/${id}/status`, { token: r, body: { status: 'accepted' } });
-  for (const k of [k1, k2]) await call('POST', '/courier/state', { token: k, body: { online: true, lat: 40.417, lng: -3.704 } });
+  for (const k of [k1, k2]) await call('POST', '/courier/state', { token: k, body: { online: true, lat: 31.904, lng: 35.203 } });
   const results = await Promise.all([k1, k2].map((k) => call('POST', `/courier/orders/${id}/claim`, { token: k })));
   assert.deepEqual(results.map((x) => x.status).sort(), [200, 409]);
 });
 
 test('authorization isolation between users and restaurants', async () => {
   const { call, login, db } = setup();
-  db.prepare("INSERT INTO users (email,password_hash,name,role) VALUES ('c2@demo.local',(SELECT password_hash FROM users WHERE id=1),'C2','customer')").run();
+  db.prepare("INSERT INTO users (email,password_hash,name,phone,role) VALUES ('c2@demo.local',(SELECT password_hash FROM users WHERE id=1),'C2','+970599444555','customer')").run();
   const [c1, c2, r1, k] = [await login('customer@demo.local'), await login('c2@demo.local'), await login('restaurant1@demo.local'), await login('courier@demo.local')];
   const id = (await call('POST', '/orders', { token: c1, body: order() })).body.order.id;
   assert.equal((await call('GET', `/orders/${id}`, { token: c2 })).status, 404);

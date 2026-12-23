@@ -7,6 +7,11 @@ import { z } from 'zod';
 import { openDb } from './db.js';
 import { canTransition, haversineKm, MAX_DELIVERY_KM, computeTotals, etaMinutes } from './domain.js';
 import { charge } from './payments.js';
+import { CITIES, isInPalestine, isPalestinianPhone } from './palestine.js';
+
+const phoneSchema = z.string().trim().transform((s) => s.replace(/[\s-]/g, '')).refine(isPalestinianPhone, {
+  message: 'phone must be a Palestinian mobile number, e.g. +970599123456 or +972599123456',
+});
 
 export function buildApp({ db = openDb(), jwtSecret = process.env.JWT_SECRET } = {}) {
   if (!jwtSecret) {
@@ -18,7 +23,8 @@ export function buildApp({ db = openDb(), jwtSecret = process.env.JWT_SECRET } =
   app.register(rateLimit, { global: false });
 
   const sign = (u) => jwt.sign({ sub: u.id, role: u.role }, jwtSecret, { expiresIn: '7d' });
-  const getUser = (id) => db.prepare('SELECT id,email,name,phone,role,restaurant_id FROM users WHERE id=?').get(id);
+  // is_deleted=0 so a token issued before account deletion stops working immediately
+  const getUser = (id) => db.prepare('SELECT id,email,name,phone,role,restaurant_id FROM users WHERE id=? AND is_deleted=0').get(id);
 
   app.decorateRequest('user', null);
   app.addHook('preHandler', async (req) => {
@@ -43,7 +49,9 @@ export function buildApp({ db = openDb(), jwtSecret = process.env.JWT_SECRET } =
   // ---------- auth ----------
   const registerSchema = z.object({
     email: z.string().email().max(120), password: z.string().min(8).max(100),
-    name: z.string().min(1).max(80), phone: z.string().max(30).optional(),
+    name: z.string().min(1).max(80),
+    // required for both roles allowed here: customers and couriers must be reachable by phone
+    phone: phoneSchema,
     role: z.enum(['customer', 'courier']).default('customer'), // restaurant/admin are created by admins only
   });
   app.post('/auth/register', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req, reply) => {
@@ -51,23 +59,73 @@ export function buildApp({ db = openDb(), jwtSecret = process.env.JWT_SECRET } =
     const email = b.email.toLowerCase();
     if (db.prepare('SELECT 1 FROM users WHERE email=?').get(email)) return reply.code(409).send({ error: 'email_taken' });
     const r = db.prepare('INSERT INTO users (email,password_hash,name,phone,role) VALUES (?,?,?,?,?)')
-      .run(email, bcrypt.hashSync(b.password, 10), b.name, b.phone ?? null, b.role);
+      .run(email, bcrypt.hashSync(b.password, 10), b.name, b.phone, b.role);
     const user = getUser(Number(r.lastInsertRowid));
     return reply.code(201).send({ token: sign(user), user });
   });
   app.post('/auth/login', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req, reply) => {
     const b = z.object({ email: z.string().email(), password: z.string() }).parse(req.body);
-    const row = db.prepare('SELECT * FROM users WHERE email=?').get(b.email.toLowerCase());
+    const row = db.prepare('SELECT * FROM users WHERE email=? AND is_deleted=0').get(b.email.toLowerCase());
     if (!row || !bcrypt.compareSync(b.password, row.password_hash)) return reply.code(401).send({ error: 'invalid_credentials' });
     const user = getUser(row.id);
     return { token: sign(user), user };
   });
   app.get('/me', { preHandler: auth() }, async (req) => ({ user: req.user }));
 
+  // Account deletion (required by Apple/Google store policy). We anonymize the
+  // user row in place rather than deleting it, because orders.customer_id,
+  // order_events.actor_id etc. reference users(id) without ON DELETE CASCADE;
+  // deleting the row would either violate that foreign key or orphan the
+  // order history. Anonymizing keeps referential integrity intact while
+  // removing personally-identifying data from the account and its past orders.
+  app.delete('/me', { preHandler: auth() }, async (req) => {
+    const id = req.user.id;
+    db.exec('BEGIN');
+    try {
+      db.prepare(`UPDATE users SET email=?, name=?, phone=NULL, password_hash=?, restaurant_id=NULL, is_deleted=1, deleted_at=datetime('now') WHERE id=?`)
+        .run(`deleted-${id}@deleted.wasal.local`, 'مستخدم محذوف', bcrypt.hashSync(`deleted-${id}-${Date.now()}`, 10), id);
+      if (req.user.role === 'customer') {
+        // de-identify the delivery details of this customer's past orders; round
+        // coordinates to ~1.1km so area-level stats still work without pinpointing a home
+        db.prepare(`UPDATE orders SET dest_line='[عنوان محذوف بعد حذف الحساب]', dest_lat=ROUND(dest_lat,2), dest_lng=ROUND(dest_lng,2), notes=NULL WHERE customer_id=?`).run(id);
+      }
+      if (req.user.role === 'courier') {
+        db.prepare('DELETE FROM courier_state WHERE courier_id=?').run(id);
+      }
+      db.exec('COMMIT');
+    } catch (e) { db.exec('ROLLBACK'); throw e; }
+    return { ok: true };
+  });
+
+  // ---------- cities (static reference data for clients: pickers, seeding) ----------
+  app.get('/cities', async () => ({ cities: CITIES }));
+
+  // ---------- reports (abuse / support, store requirement) ----------
+  const reportSchema = z.object({
+    category: z.enum(['abuse', 'support', 'bug', 'other']),
+    message: z.string().min(3).max(2000),
+    order_id: z.number().int().optional(),
+    contact_email: z.string().email().max(120).optional(),
+  });
+  app.post('/reports', { config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async (req, reply) => {
+    const b = reportSchema.parse(req.body);
+    if (b.order_id != null) {
+      const o = db.prepare('SELECT * FROM orders WHERE id=?').get(b.order_id);
+      if (!o) return reply.code(422).send({ error: 'order_not_found' });
+      if (req.user && !canSee(req.user, o)) return reply.code(403).send({ error: 'forbidden' });
+    }
+    const reporterId = req.user ? req.user.id : null;
+    if (!reporterId && !b.contact_email) return reply.code(400).send({ error: 'contact_email_required_when_anonymous' });
+    const r = db.prepare('INSERT INTO reports (reporter_id,contact_email,category,message,order_id) VALUES (?,?,?,?,?)')
+      .run(reporterId, b.contact_email ?? null, b.category, b.message, b.order_id ?? null);
+    return reply.code(201).send({ report: db.prepare('SELECT * FROM reports WHERE id=?').get(Number(r.lastInsertRowid)) });
+  });
+
   // ---------- restaurants (public) ----------
   app.get('/restaurants', async (req) => {
-    const q = z.object({ lat: z.coerce.number().optional(), lng: z.coerce.number().optional(), cuisine: z.string().optional(), search: z.string().max(50).optional() }).parse(req.query);
+    const q = z.object({ lat: z.coerce.number().optional(), lng: z.coerce.number().optional(), cuisine: z.string().optional(), city: z.string().optional(), search: z.string().max(50).optional() }).parse(req.query);
     let rows = db.prepare('SELECT * FROM restaurants').all();
+    if (q.city) rows = rows.filter((r) => r.city_id === q.city);
     if (q.cuisine) rows = rows.filter((r) => r.cuisine.toLowerCase() === q.cuisine.toLowerCase());
     if (q.search) rows = rows.filter((r) => (r.name + ' ' + r.cuisine).toLowerCase().includes(q.search.toLowerCase()));
     rows = rows.map((r) => {
@@ -111,6 +169,7 @@ export function buildApp({ db = openDb(), jwtSecret = process.env.JWT_SECRET } =
   app.get('/addresses', { preHandler: auth('customer') }, async (req) => ({ addresses: db.prepare('SELECT * FROM addresses WHERE user_id=?').all(req.user.id) }));
   app.post('/addresses', { preHandler: auth('customer') }, async (req, reply) => {
     const b = z.object({ label: z.string().min(1).max(30), line: z.string().min(3).max(200), lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) }).parse(req.body);
+    if (!isInPalestine(b.lat, b.lng)) return reply.code(422).send({ error: 'address_outside_palestine' });
     const r = db.prepare('INSERT INTO addresses (user_id,label,line,lat,lng) VALUES (?,?,?,?,?)').run(req.user.id, b.label, b.line, b.lat, b.lng);
     return reply.code(201).send({ address: db.prepare('SELECT * FROM addresses WHERE id=?').get(Number(r.lastInsertRowid)) });
   });
@@ -144,6 +203,7 @@ export function buildApp({ db = openDb(), jwtSecret = process.env.JWT_SECRET } =
   });
   app.post('/orders', { preHandler: auth('customer') }, async (req, reply) => {
     const b = placeSchema.parse(req.body);
+    if (!isInPalestine(b.address.lat, b.address.lng)) return reply.code(422).send({ error: 'address_outside_palestine' });
     const rest = db.prepare('SELECT * FROM restaurants WHERE id=?').get(b.restaurant_id);
     if (!rest) return reply.code(404).send({ error: 'restaurant_not_found' });
     if (!rest.is_open) return reply.code(409).send({ error: 'restaurant_closed' });

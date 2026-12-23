@@ -2,7 +2,7 @@ import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 
 export const API_URL = process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:3000';
-const TOKEN_KEY = 'a5f_token';
+const TOKEN_KEY = 'wasal_token';
 
 export type Role = 'customer' | 'courier' | 'restaurant' | 'admin';
 export type User = { id: number; email: string; name: string; phone: string | null; role: Role; restaurant_id: number | null };
@@ -52,4 +52,4 @@ export async function api<T>(method: string, path: string, body?: unknown): Prom
   return data as T;
 }
 
-export const money = (cents: number) => `${(cents / 100).toFixed(2)} €`;
+export const money = (cents: number) => `${(cents / 100).toFixed(2)} ₪`;

@@ -1,9 +1,9 @@
-import { useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
+import { useLocalSearchParams, useNavigation } from 'expo-router';
+import { useEffect, useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { ApiError, Order, api, money } from '../../../lib/api';
 import { useApi } from '../../../lib/hooks';
-import { errText, t } from '../../../lib/i18n';
+import { errText, useLang } from '../../../lib/i18n';
 import { Button, Card, ErrorText, Muted, Row, colors } from '../../../lib/ui';
 
 const FLOW = ['placed', 'accepted', 'preparing', 'ready', 'picked_up', 'delivered'];
@@ -11,12 +11,15 @@ const FLOW = ['placed', 'accepted', 'preparing', 'ready', 'picked_up', 'delivere
 export default function Tracking() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { data, reload } = useApi<{ order: Order }>(`/orders/${id}`, 5000); // polls every 5 s
+  const { t } = useLang();
+  const navigation = useNavigation();
   const [err, setErr] = useState<string | null>(null);
   const o = data?.order;
+  useEffect(() => { navigation.setOptions({ title: o ? `${o.restaurant.name} · #${o.id}` : t('tracking') }); }, [navigation, o, t]);
   if (!o) return null;
   const idx = FLOW.indexOf(o.status);
   const cancel = async () => {
-    try { await api('POST', `/orders/${o.id}/status`, { status: 'cancelled' }); await reload(); } catch (e) { setErr(errText(e instanceof ApiError ? e.code : 'unknown')); }
+    try { await api('POST', `/orders/${o.id}/status`, { status: 'cancelled' }); await reload(); } catch (e) { setErr(errText(t, e instanceof ApiError ? e.code : 'unknown')); }
   };
   return (
     <ScrollView style={{ backgroundColor: colors.bg }} contentContainerStyle={{ padding: 16 }}>
