@@ -86,3 +86,62 @@ First release of Elak: order food for cash on delivery in Palestine, in Arabic o
 - Age rating: see `../content-rating.md`.
 - Pricing: free app (no in-app purchases at launch — confirm before
   submission, since this draft assumes none exist).
+
+---
+
+## v2 (planned) — once the multi-category marketplace ships (JWA-45)
+
+**Do not paste this section into App Store Connect yet.** As of
+2026-12-23, `SPEC_MULTISTORE.md`'s categories (grocery, pharmacy, mall,
+electronics, mobile_shop, bakery, butcher, greengrocer, flowers_gifts,
+other) do **not** exist in the shipped server/mobile code — only
+restaurants. Submitting this copy before that work actually ships would
+describe features the app doesn't have. Keep using the section above
+(unchanged, still accurate for the live app) until a sibling JWA-45
+implementation task confirms the categories are built, type-checked, and
+tested — then replace the live copy with (an updated version of) this
+draft, re-verified against whatever actually shipped.
+
+```
+Elak: Shop & Order
+```
+(18 characters. Same trademark/availability caveat as above.)
+
+### Subtitle (30 characters max)
+```
+Groceries, pharmacy & more
+```
+
+### Description additions (insert after the "HOW IT WORKS" list, before
+"FOR COURIERS")
+```
+MORE THAN FOOD
+Elak now connects you with groceries, pharmacies, electronics and mobile
+phone shops, bakeries, and malls across your city — not just restaurants.
+Browse by category, then by store.
+
+- Pharmacy items that need a doctor's prescription are shown for your
+  information but cannot be ordered through the app — visit or call the
+  pharmacy for those. Everyday items (vitamins, baby care, and similar) can
+  be ordered normally.
+- Some age-restricted items require you to confirm your age in the app
+  before ordering.
+- Large electronics orders may need to be arranged directly with the store
+  rather than through the app, since Elak currently only supports cash on
+  delivery and very large cash orders are not accepted online for safety
+  reasons.
+```
+
+### Notes for whoever updates this listing for real
+- Do **not** mention alcohol or tobacco anywhere in this listing unless
+  `store/compliance/licensing-checklist-en.md` §6's go/no-go decision has
+  actually been made **and** `store/compliance/app-store-policy-notes-medical-tobacco-alcohol-en.md`
+  has been checked against Apple's current guidelines — neither has
+  happened as of this draft.
+- Re-check keywords, category, and age rating against
+  `../content-rating.md`'s v2 section once it exists — a multi-category
+  marketplace with a pharmacy section is a materially different age-rating
+  answer than a pure restaurant app (see that file).
+- Primary category may need to change from "Food & Drink" to "Shopping"
+  once the catalogue is mostly non-restaurant — a business decision for
+  the owner, not something this draft can decide.

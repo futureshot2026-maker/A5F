@@ -16,7 +16,11 @@ function setup() {
   return { app, db, call, login };
 }
 const near = { line: 'شارع الإرسال، رام الله', lat: 31.9040, lng: 35.2036 };
-const order = (extra = {}) => ({ restaurant_id: 1, items: [{ menu_item_id: 1, quantity: 3 }], address: near, payment_method: 'cash', ...extra });
+function orderFor(db, extra = {}) {
+  const store = db.prepare("SELECT id FROM stores WHERE name='فلافل الحارة'").get();
+  const product = db.prepare("SELECT id FROM products WHERE store_id=? AND name='فلافل سندوتش'").get(store.id);
+  return { store_id: store.id, items: [{ product_id: product.id, quantity: 3 }], address: near, payment_method: 'cash', ...extra };
+}
 
 test('isPalestinianPhone accepts +970/+972 5X mobile numbers and rejects everything else', () => {
   assert.equal(isPalestinianPhone('+970599123456'), true);
@@ -57,7 +61,7 @@ test('saved addresses must be inside Palestine', async () => {
 test('DELETE /me anonymizes the account, invalidates the token, and de-identifies past orders without breaking referential integrity', async () => {
   const { call, login, db } = setup();
   const t = await login('customer@demo.local');
-  const placed = await call('POST', '/orders', { token: t, body: order({ notes: 'اتصل قبل الوصول' }) });
+  const placed = await call('POST', '/orders', { token: t, body: orderFor(db, { notes: 'اتصل قبل الوصول' }) });
   const orderId = placed.body.order.id;
 
   const del = await call('DELETE', '/me', { token: t });
@@ -84,9 +88,9 @@ test('DELETE /me anonymizes the account, invalidates the token, and de-identifie
 });
 
 test('POST /reports supports authenticated and anonymous abuse/support reports', async () => {
-  const { call, login } = setup();
+  const { call, login, db } = setup();
   const t = await login('customer@demo.local');
-  const placed = await call('POST', '/orders', { token: t, body: order() });
+  const placed = await call('POST', '/orders', { token: t, body: orderFor(db) });
   const orderId = placed.body.order.id;
 
   const authed = await call('POST', '/reports', { token: t, body: { category: 'support', message: 'لم يصل الطلب في الوقت المحدد', order_id: orderId } });
@@ -110,18 +114,34 @@ test('POST /reports supports authenticated and anonymous abuse/support reports',
   assert.equal(missingOrder.status, 422);
 });
 
-test('seed data: Palestinian cities, realistic ILS prices, phone-reachable demo accounts', async () => {
+test('seed data: multistore categories, Palestinian cities, realistic ILS prices, phone-reachable demo accounts', async () => {
   const { db } = setup();
-  const restaurants = db.prepare('SELECT * FROM restaurants').all();
-  assert.ok(restaurants.length >= 9);
-  for (const r of restaurants) {
-    assert.ok(CITY_IDS.includes(r.city_id), `${r.name} has a known city_id`);
-    assert.ok(isInPalestine(r.lat, r.lng), `${r.name} coordinates are inside Palestine`);
+  const stores = db.prepare('SELECT * FROM stores').all();
+  for (const s of stores) {
+    assert.ok(CITY_IDS.includes(s.city_id), `${s.name} has a known city_id`);
+    assert.ok(isInPalestine(s.lat, s.lng), `${s.name} coordinates are inside Palestine`);
   }
-  const items = db.prepare('SELECT * FROM menu_items').all();
-  for (const m of items) {
-    // realistic single-item ILS prices: between roughly 1 ₪ and 100 ₪
-    assert.ok(m.price_cents >= 100 && m.price_cents <= 10000, `${m.name} price looks unrealistic: ${m.price_cents}`);
+  const countByCategory = (slug) => stores.filter((s) => s.category === slug).length;
+  assert.ok(countByCategory('restaurant') >= 3);
+  assert.ok(countByCategory('grocery') >= 2);
+  assert.ok(countByCategory('pharmacy') >= 2);
+  assert.ok(countByCategory('mobile_shop') >= 2);
+  assert.ok(countByCategory('electronics') >= 1);
+  assert.ok(countByCategory('bakery') >= 1);
+  const mall = stores.find((s) => s.category === 'mall');
+  assert.ok(mall);
+  assert.equal(stores.filter((s) => s.mall_id === mall.id).length, 3);
+
+  const products = db.prepare('SELECT * FROM products').all();
+  assert.ok(products.some((p) => p.requires_prescription === 1), 'at least one prescription-only item seeded');
+  assert.ok(products.some((p) => p.unit === 'kg'), 'at least one kg-priced grocery item seeded');
+  // everyday categories (restaurant/grocery/pharmacy/bakery) carry realistic single-item ILS prices
+  const everyday = products.filter((p) => {
+    const store = stores.find((s) => s.id === p.store_id);
+    return ['restaurant', 'grocery', 'pharmacy', 'bakery'].includes(store.category) && !['kg', 'l'].includes(p.unit);
+  });
+  for (const p of everyday) {
+    assert.ok(p.price_cents >= 100 && p.price_cents <= 10000, `${p.name} price looks unrealistic: ${p.price_cents}`);
   }
   const demoUsers = db.prepare("SELECT * FROM users WHERE role IN ('customer','courier')").all();
   for (const u of demoUsers) assert.equal(isPalestinianPhone(u.phone), true, `${u.email} must have a Palestinian phone`);

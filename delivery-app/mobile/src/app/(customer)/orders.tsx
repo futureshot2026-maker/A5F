@@ -15,7 +15,7 @@ export default function Orders() {
       <FlatList data={orders} keyExtractor={(o) => String(o.id)} renderItem={({ item: o }) => (
         <Link href={{ pathname: '/(customer)/order/[id]', params: { id: o.id } }} asChild>
           <Pressable accessibilityRole="button"><Card>
-            <Row><Text style={{ fontWeight: '800' }}>{o.restaurant.name}</Text><Text>{money(o.total_cents)}</Text></Row>
+            <Row><Text style={{ fontWeight: '800' }}>{o.store.name}</Text><Text>{money(o.total_cents)}</Text></Row>
             <Muted>#{o.id} · {t('s_' + o.status)}</Muted>
           </Card></Pressable>
         </Link>

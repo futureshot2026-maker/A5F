@@ -1,0 +1,30 @@
+# Local/VPS compose file for the Elak API server. No actual `docker compose up`
+# was run against a real daemon from this task (sandbox has no dockerd — see
+# TEAM_LOG.md); syntax was checked with `docker compose config` only.
+# This does NOT deploy anything by itself — it is a template for whoever runs
+# it on their own machine/VPS, per SPEC_PALESTINE.md's "no deploys" rule.
+services:
+  server:
+    build: .
+    image: elak-server:local
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: production
+      # Required, no default — generate with: openssl rand -base64 48
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET before starting, e.g. export JWT_SECRET=$(openssl rand -base64 48)}
+      DB_PATH: /data/elak/data.sqlite
+      CORS_ORIGIN: ${CORS_ORIGIN:-}
+      PAYMENT_PROVIDER: ${PAYMENT_PROVIDER:-}
+    volumes:
+      - elak_data:/data/elak
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/health"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+
+volumes:
+  elak_data:

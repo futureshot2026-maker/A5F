@@ -67,3 +67,43 @@ still being onboarded.
   children (account creation, phone number, location, and cash payments
   are not appropriate for a child-directed app) — answer accordingly in
   Play Console.
+
+---
+
+## v2 (planned) — once the multi-category marketplace ships (JWA-45)
+
+**Do not paste this section into Play Console yet** — same reason as
+`app-store-en.md`'s v2 section: the categories below don't exist in the
+shipped code as of 2026-12-23. Keep using the section above until a
+sibling JWA-45 task confirms the implementation shipped.
+
+### Short description (80 characters max)
+```
+Groceries, pharmacy, electronics & more. Palestine, Arabic & English.
+```
+
+### Full description additions (insert after the "HOW IT WORKS" list,
+before "FOR COURIERS")
+```
+MORE THAN FOOD
+Elak now connects you with groceries, pharmacies, electronics and mobile
+phone shops, bakeries, and malls across your city — not just restaurants.
+Browse by category, then by store.
+• Prescription-only pharmacy items are shown for information but can't be
+  ordered in-app — visit or call the pharmacy for those.
+• Some age-restricted items require confirming your age in the app.
+• Very large electronics orders may need to be arranged directly with the
+  store, since Elak is cash-on-delivery only.
+```
+
+### Notes for whoever updates this listing for real
+- Same alcohol/tobacco caution as `app-store-en.md`'s v2 section: do not
+  mention either until the §6 go/no-go decision in
+  `../compliance/licensing-checklist-en.md` is made and
+  `../compliance/app-store-policy-notes-medical-tobacco-alcohol-en.md` is
+  checked against Google's current Restricted Content policy.
+- Re-check the content rating questionnaire answers in
+  `../content-rating.md` once its v2 section exists — pharmacy content in
+  particular may change the IARC questionnaire answers.
+- Category may need to change from "Food & Drink" — a business decision,
+  not decided here.

@@ -69,3 +69,39 @@ These are predictions based on reading the app's current feature set, not
 submitted answers — both stores require you to answer their live
 questionnaire yourself, and the exact wording of questions changes over
 time. Treat this file as a worksheet, not a substitute for doing that.
+
+---
+
+## v2 — the multi-category marketplace (JWA-45)
+
+**Built and shipped as of 2026-12-23** — same status note as the other two
+documents in this folder with a v2 section: `SPEC_MULTISTORE.md`'s model
+is implemented and tested (see `QA_REPORT_V2.md`), so this is no longer a
+speculative "once it ships" list. Re-verify against the real
+implementation before re-running either questionnaire, the same discipline
+as always before a real submission.
+
+- **Medical/treatment information**: v1's answer above is "None" because
+  no pharmacy category existed in v1. Now that `pharmacy` has shipped
+  (`SPEC_MULTISTORE.md`), re-answer this question carefully — the app
+  displays (does not dispense or prescribe) OTC and prescription-only
+  medicine names/prices. Whether that counts as "medical/treatment
+  information" under Apple's current questionnaire, or triggers IARC's
+  equivalent, is exactly the open question in
+  `store/compliance/app-store-policy-notes-medical-tobacco-alcohol-en.md`
+  §2 — resolve it there, with the live guidelines, before changing this
+  answer from "None."
+- **Alcohol, tobacco, or drug use/references**: v1's answer above is "No."
+  This must change to "Yes" the moment any store is approved to list
+  alcohol or tobacco per `store/compliance/licensing-checklist-en.md` §6
+  — and per that document's own caveat, age-verification for those items
+  would become a real product requirement at that point, not just a form
+  answer. Until that approval happens (it has not, as of this draft),
+  keep answering "No."
+- **User-generated content / users interact**: unchanged by v2 — adding
+  store categories doesn't add chat, profiles, or public content.
+- Expected rating range may shift from "4+ / all-ages-equivalent" now that
+  pharmacy content exists (and further if alcohol/tobacco is ever
+  approved) — do not assume the v1 "no objectionable content" conclusion
+  still holds; re-run both questionnaires for real against the live app
+  before submission.

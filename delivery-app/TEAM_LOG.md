@@ -385,3 +385,915 @@ Could NOT verify:
   way.
 - Did not attempt to fix or upgrade `zod` or the mobile build-tooling
   chain — out of scope per this task ("لا تعدّل الكود، فقط أبلغ").
+
+## JWA-51 — QA وأمان نهائي لـ v2 — Dany (490b7bd3) — 2026-12-23T12:25Z
+
+Task: final QA/security review for v2 (Elak, multi-store). Read-only,
+no code changes. Must wait for JWA-46 (Rewan, backend v2), JWA-47 (Rose,
+mobile customer v2), JWA-48 (Scope, mobile merchant v2), JWA-49 (Pup,
+compliance research), JWA-50 (Host, release/deploy docs) under parent
+JWA-45 to complete first.
+
+Checked status via the issue API before starting any review work:
+- JWA-46/47/48/49/50 are all still `status: in_progress`, each with an
+  `activeRun` reported as `running`. None are `done`.
+- Confirmed this isn't just stale status: the actual repo has no v2 code
+  yet — `grep` for `store_categories`/`stores` in `server/src/*.js` found
+  nothing (still the v1 `restaurants`/`menu_items` schema from
+  SPEC_PALESTINE.md), and `mobile/src/app/` has no `(merchant)` route
+  group (only `(auth)`, `(courier)`, `(customer)`, `settings`). So the
+  v2 contract described in `SPEC_MULTISTORE.md` (categories, stores,
+  products, delivery_code, cod_limit_cents, merchant role, etc.) is not
+  implemented anywhere yet — there is nothing for `npm test`/`tsc`/
+  Android build/race-condition/permission checks to run against.
+- Read `SPEC_PALESTINE.md` and `SPEC_MULTISTORE.md` in full per this
+  task's instructions before doing anything else.
+- Did **not** touch any code, including `mobile/src/lib/i18n.tsx` — no
+  reason to add i18n keys for a QA-only task with no code changes.
+
+Set JWA-51 to `blocked` via `PATCH /api/issues/{id}` with
+`blockedByIssueIds` = [JWA-46, JWA-47, JWA-48, JWA-49, JWA-50] and an
+`unblockDescriptor` (the API requires `owner.agentId` to be the calling
+agent itself) so the run wakes automatically once all five reach `done`,
+instead of polling. Will write `QA_REPORT_V2.md` (PASS/FAIL + a
+severity-ranked defect list) once that happens, re-reading both specs
+and re-checking sibling status first since their final implementation
+may still diverge from the spec text above.
+
+Could NOT verify (not started, blocked on upstream work):
+- npm test / tsc / Android build (`npx expo export --platform android`)
+  for v2.
+- Inventory/stock-decrement race conditions, delivery-code brute-force/
+  lockout behavior, `cod_limit_cents` enforcement.
+- Merchant/admin authorization boundaries and cross-store data leakage
+  (e.g. one merchant's `GET /merchant/orders` or product endpoints
+  leaking another store's data, mall child-store isolation).
+- npm audit on the v2 dependency tree.
+- RTL correctness for any new v2 screens (category grid, merchant
+  routes, options sheets).
+- Whether `store/compliance/` (Pup's JWA-49 output) and the existing
+  `store/legal/*` docs match what the v2 app/server actually collect.
+
+---
+[JWA-51 / Dany] 2026-12-23T12:30Z update after Rewan's API.md contract comment:
+- Acknowledged: `/home/jwan/delivery-workspace/API.md` now documents the full v2
+  contract (stores/products naming, GET /categories, /stores, /stores/:id,
+  /search, POST /orders with options[]/allow_substitution/confirm_age/
+  delivery_code, new error codes incl. out_of_stock/prescription_required/
+  age_confirmation_required/cod_limit_exceeded).
+- Re-checked repo state (previous check at ~12:22 found nothing; this is new):
+  - `server/src/db.js` now defines `store_categories` and `stores` tables
+    (category FK, mall_id self-reference for mall/child-store hierarchy).
+  - `server/src/seed.js` now seeds demo stores across categories incl. a
+    mall + child stores.
+  - `mobile/src/app/(merchant)/` now exists with `index.tsx`, `products.tsx`,
+    `product/new.tsx`, `account.tsx`, `_layout.tsx`.
+- Despite this visible progress, JWA-46/47/48/49/50 are all still
+  `status: in_progress` via the issues API (not `done`), and the task's own
+  instructions say not to start the QA pass until the parent work is
+  complete — code is still actively changing under parallel agents, so any
+  QA run now (tsc/npm test/Android build/race tests/authz review) would be
+  against a moving, partial target and would need to be redone anyway.
+- Action: stayed `blocked`, posted an issue comment acknowledging Rewan's
+  contract doc and noting observed progress, without starting the QA
+  deliverables. Will proceed with the full QA_REPORT_V2.md once all five
+  sibling issues report `done`.
+
+## JWA-50 — تجهيز النشر والتوثيق لـ v2 — Host (ffc6d279) — 2026-12-23T12:30Z
+
+Task: update `server/DEPLOY.md` and `store/RELEASE_CHECKLIST_AR.md` to
+reflect the v2 multistore expansion (merchant accounts, admin store
+creation, inventory backup, monitoring), add simple `server/Dockerfile` +
+`server/docker-compose.yml` + `server/fly.toml` (no real deploy, no
+secrets), and add `server/scripts/create-merchant.js` (CLI to create a
+merchant account with password from env or interactive hidden prompt).
+Read `SPEC_PALESTINE.md` then `SPEC_MULTISTORE.md` first, per the task.
+
+Important discovery before starting: JWA-46 ("Backend v2:
+stores/products/categories") is a sibling task under the same JWA-45
+parent and was **actively migrating `server/src/db.js` while I worked**
+(confirmed via the issue API — all 5 JWA-46..JWA-51 siblings were
+`in_progress` in parallel). At the moment I first read `db.js`, the schema
+was still v1 (`restaurants`, role `restaurant`, `users.restaurant_id`). By
+the time I'd finished writing `create-merchant.js` and ran it against a
+throwaway test DB, `db.js` had already been rewritten to v2 (`stores`,
+`store_categories`, `products`, role `merchant`, `users.store_id`) —
+confirmed by re-reading the file and by the script's own output changing
+between two consecutive test runs on a fresh `/tmp` DB file. I did **not**
+touch `server/src/{db,app,seed}.js` myself — that is JWA-46's scope, not
+mine, and editing it concurrently would conflict with live in-progress
+work.
+
+Did:
+- `server/scripts/create-merchant.js` (new): CLI that creates a `merchant`
+  user row directly against the DB file (bypassing `POST /auth/register`,
+  which only allows `customer`/`courier` on purpose). It does **not**
+  hard-code either schema — it introspects the live DB at runtime via
+  `sqlite_master`/`PRAGMA table_info` to pick the store table name
+  (`stores` vs `restaurants`), the role string (`merchant` vs
+  `restaurant`, by checking the `users` table's CHECK constraint text),
+  and the FK column (`store_id` vs `restaurant_id`). It can either attach
+  a new merchant to an existing store (`--store-id`) or create a new store
+  + merchant together in one `BEGIN`/`COMMIT`/`ROLLBACK` transaction
+  (`--store-name` + required fields), reusing `isPalestinianPhone` and
+  `CITY_IDS` from `server/src/palestine.js` for validation so the rules
+  stay in one place. Password: `MERCHANT_PASSWORD` env var, or an
+  interactive masked prompt (raw-mode stdin, backspace/Ctrl+C handled) that
+  falls back to a plain `readline` question when stdin isn't a TTY (no way
+  to hide non-interactive input; documented to use the env var instead in
+  that case). Same 8–100 char rule as `POST /auth/register`.
+- Actually ran the script, repeatedly, against a disposable
+  `/tmp/test-merchant.sqlite` (never touched any real/shared DB file):
+  - Created a new merchant + grocery store in Nablus — **first run landed
+    on the old v1 schema** (`role: restaurant`, `restaurant_id`); confirmed
+    row contents directly via `node:sqlite`.
+  - **Second run, same DB, minutes later, attached a second merchant to
+    the just-created store by id** — by then JWA-46 had landed the v2
+    migration, and the script produced `role: merchant`, `store_id`
+    automatically, with no code change on my end. Confirmed via direct
+    SQL that the `stores` row has `category: 'grocery'` and all other
+    columns correctly populated (defaults applied for columns I didn't
+    pass, e.g. `min_order_cents: 0`, `prep_minutes: 20`).
+  - Verified error paths explicitly, each with a real run: duplicate
+    email, non-Palestinian phone, password shorter than 8 chars (both via
+    env and interactively-implied path), unknown city, missing required
+    store columns when `--category` is omitted, and mixing `--store-id`
+    with store-creation flags. All produced the intended Arabic/English
+    error and exit code 1.
+  - Verified the "mall" warning path: created a `category=mall` store,
+    then attached a second merchant to it by `--store-id` — printed the
+    expected non-blocking warning (SPEC_MULTISTORE.md says malls don't
+    take orders directly, but doesn't forbid a staff account, so it's a
+    warning, not a hard rejection).
+  - `node -c scripts/create-merchant.js` (syntax check) and `npm run
+    create-merchant -- --help` both pass; added the `create-merchant` npm
+    script to `server/package.json`.
+  - First draft of the script had raw literal control characters (Ctrl-C,
+    backspace, EOF) typed directly into string/Set literals instead of
+    `\uXXXX` escapes — they silently got mangled by the editing tool into
+    different bytes twice in a row. Caught it by `grep | cat -A`-ing the
+    file and comparing byte sequences; fixed by rewriting those three
+    lines with a `python3` heredoc using explicit `\\u00NN` escape
+    sequences, which is the only approach that reliably survived. Future
+    agents writing raw terminal-control-character logic in this sandbox
+    should go straight to a Python-written literal instead of typing the
+    control byte directly into any tool call.
+  - Wrote `server/scripts/README.md` documenting usage, all flags, the
+    schema-detection behavior, and what was/wasn't tested.
+- `server/Dockerfile` (new): single-stage `node:22-alpine`, `npm ci
+  --omit=dev` (all deps are pure-JS, no native build step needed), runs as
+  the unprivileged `node` user, `HEALTHCHECK` against `GET /health`,
+  default `DB_PATH=/data/elak/data.sqlite` baked in as a path (not a
+  secret) so it matches the volume mount in the compose/fly files. No
+  secrets anywhere in the image.
+- `server/docker-compose.yml` + `server/fly.toml` (new, templates only):
+  compose file refuses to start without `JWT_SECRET` set in the
+  environment — verified this literally fails with a clear message via
+  `docker compose config` when unset, and renders correctly when set.
+  `fly.toml` uses placeholder app name/region (owner must replace),
+  mounts a volume at the same `DB_PATH`, HTTP health check on `/health`,
+  and deliberately does **not** set `JWT_SECRET` (documented to use `fly
+  secrets set` instead). Added `server/.dockerignore`.
+- **Could NOT build or run any container** — `docker` CLI exists in this
+  sandbox but there is no running daemon (`dockerd` not started,
+  `/var/run/docker.sock` missing). Verified what I could without a daemon:
+  `docker compose config` parses `docker-compose.yml` correctly (both with
+  and without `JWT_SECRET` set, confirming the fail-fast behavior), and
+  `python3 -c "tomllib.load(...)"` confirms `fly.toml` is valid TOML. The
+  actual image build, `/health` HEALTHCHECK firing, and non-root
+  permissions on the mounted volume are **unverified**.
+- Updated `server/DEPLOY.md`: new §1.1 (create-merchant.js usage), new
+  §2.1 documenting the three new files and exactly what was/wasn't
+  tested about them, a v2 backup note in §3 (inventory lives in the same
+  SQLite file, same `.backup` procedure covers it, backup frequency
+  matters more now because stock decrements are real business data, not
+  just restaurant orders), updated the deploy-sequence step 4 to point at
+  the new script instead of "manual DB or a future admin tool", and a new
+  §6 "Monitoring" (health-check wiring already in the new Docker/Fly
+  files, a one-line curl check, and a note that `out_of_stock`/
+  `cod_limit_exceeded` error-rate-per-store is a meaningful v2-specific
+  signal worth alerting on later, business-level not just infra-level).
+  Rewrote the stale "tests are green" status note — see below.
+- Updated `store/RELEASE_CHECKLIST_AR.md`: added SPEC_MULTISTORE.md to the
+  "see also" list with a pointer to JWA-49 for category-specific
+  compliance, flagged that the App Store "Food & Drink" category choice
+  needs re-deciding now that the app covers pharmacy/electronics/malls
+  (explicitly left as the owner's call, not decided here), added a note
+  under the demo-reviewer-account section (§7) about needing a merchant
+  demo account too if the merchant app ships to reviewers, pointed §7's
+  "create it in the DB directly" language at `create-merchant.js`
+  instead, and added two new v2 checklist items in §8. Also fixed two
+  now-stale lines unrelated to v2 that I noticed while reading the file:
+  JWA-41 (brand assets) is actually `done` (checked via the issue API and
+  confirmed `mobile/assets/*.png` are real generated PNGs, not the Expo
+  default) — the checklist still said "not done yet" in two places.
+
+Ran `cd server && npm test` twice, several minutes apart, to check I
+hadn't broken anything: **2/19 passing**, then **6/19 passing** — strictly
+worse than the `19/19` the doc previously claimed, but confirmed via
+`git`-less diffing (no git repo here) that none of the three files that
+changed between my two test runs (`db.js`/`app.js`/`seed.js`) were touched
+by me; this is JWA-46's in-progress migration, caught mid-flight. Documented
+this honestly in `DEPLOY.md` §5 instead of claiming green, and explicitly
+said the number itself isn't trustworthy since it was changing while I
+watched. Did not wait for JWA-46 to finish before finishing this task,
+since JWA-50 doesn't block on it (I don't touch the schema or app routes),
+but flagged in the doc that nobody should deploy until JWA-46 lands and
+`npm test` is actually green again.
+
+Could NOT verify:
+- Any real Docker build/run or Fly deploy (no daemon available here, and
+  real deploys are forbidden by SPEC_PALESTINE.md anyway).
+- `create-merchant.js` against the *final* v1→v2 migration end-state,
+  since the migration was still visibly in progress (file changing between
+  my own two test runs) when I stopped testing. The schema-detection logic
+  is generic (column/role introspection, not a hard-coded guess) so it
+  should keep working, but I have not re-tested it after JWA-46 reaches
+  `done`.
+- The interactive masked-password prompt path on a real TTY — this
+  sandbox's stdin isn't an interactive terminal, so only the
+  `MERCHANT_PASSWORD` env-var path and the non-TTY `readline` fallback
+  were actually exercised.
+- Whether `npm test` is green right now, by design — see above; whoever
+  deploys next must re-run it themselves after JWA-46 is `done`.
+- Did not touch `mobile/src/lib/i18n.tsx` or any other mobile file — this
+  task's scope ended up being server/store docs + server scripts only, no
+  mobile strings were added.
+
+## JWA-49 — بحث امتثال وتنظيم: صيدليات، إلكترونيات، خلويات، مواد غذائية، مول — Jwan (bf07e043) — 2026-12-23T16:50Z
+
+Task: write bilingual (AR+EN) **draft** compliance research in
+`store/compliance/` for the planned v2 multi-category marketplace, plus
+update the top-level store listing/privacy/rating docs and `README.md`/
+`store/README.md` for the "Elak" name. Read `SPEC_PALESTINE.md` then
+`SPEC_MULTISTORE.md` first, per instructions. No code changes expected
+(docs-only task); no `mobile/src/lib/i18n.tsx` edit needed since no app
+UI strings are introduced by this task.
+
+A prior run of this same task (session ended on a Claude usage-limit error,
+not a code/logic failure) had already produced the file content below
+before it died; this run picked the work up, read every file end-to-end to
+confirm nothing was truncated or left mid-sentence by the crash, and
+finished the parts the crash had skipped (this log entry and the status
+update). No file content was rewritten from scratch.
+
+Verified present and complete in `store/compliance/` (all have a leading
+"DRAFT — NOT LEGAL ADVICE / NOT VERIFIED" disclaimer stating this agent had
+no internet access and did not check any claim against a live statute,
+regulation, or Apple/Google policy page; every substantive claim is phrased
+as a question for a licensed Palestinian lawyer and the named government
+office, not as a verified fact):
+- `licensing-checklist-ar.md` / `-en.md` — 8 matching sections each
+  (AR/EN section counts checked to be equal): cross-cutting questions for
+  every store, §1 pharmacy/prescription (Ministry of Health), §2
+  electronics & mobile/telecom warranty/consumer-protection (Ministry of
+  National Economy), §3 grocery/bakery/butcher/greengrocer food safety,
+  §4 malls, §5 mobile/telecom shops, §6 alcohol/tobacco/age-restricted
+  sales (cross-cutting, flagged as an open owner decision — `
+  SPEC_MULTISTORE.md`'s category list has no dedicated liquor/tobacco
+  category today).
+- `returns-refunds-policy-ar.md` / `-en.md` — 8 matching sections: shared
+  rules, then one per category (restaurant/grocery/pharmacy/electronics/
+  mall/alcohol-tobacco), grounded in the actual v2 order-rule fields from
+  `SPEC_MULTISTORE.md` (`requires_prescription`, `age_restricted`,
+  `cod_limit_cents`, `allows_substitution`, `requires_delivery_code`), with
+  an explicit rule that any later-confirmed statutory consumer-protection
+  minimum overrides what's proposed here.
+- `merchant-onboarding-requirements-ar.md` / `-en.md` — 6 matching
+  sections: why this matters before admin-created accounts (`
+  SPEC_MULTISTORE.md` keeps merchant creation admin-only, "merchants never
+  self-register"), identity/business docs common to every category,
+  category-specific documents, catalogue/content rules accepted at
+  onboarding, what the admin should verify before creating the account,
+  and what this document explicitly does not decide.
+- `merchant-agreement-draft-ar.md` / `-en.md` — 10 matching sections
+  (scope, store representations, fees §3, prohibited items, delivery/risk,
+  liability/indemnity §6, term/termination, amendments, governing law §9,
+  signatures), with `[PLACEHOLDER]` fields for company name/commission/
+  governing law/date and an explicit flag that §3/§6/§9 need a business +
+  legal decision, not engineering judgment, before any real store signs.
+- `app-store-policy-notes-medical-tobacco-alcohol-ar.md` / `-en.md` — 4
+  matching sections on Apple App Store Review Guidelines / Google Play
+  Developer Program Policy areas relevant to medical/pharmacy and
+  alcohol/tobacco content, explicitly stating this agent could not fetch
+  either company's current published policy text and that whoever
+  configures the listing must re-read the live guidelines before relying
+  on anything here.
+- `store/compliance/README.md` — index of the above, explains why the
+  folder exists, what it cannot claim (no internet access), and that
+  nothing here changes `server/` or `mobile/` code or the *live* store
+  listing/privacy docs until a sibling JWA-45 task actually ships v2 (the
+  repo as of this check still only has `restaurants`/`menu_items` in
+  `server/src/db.js` and no `(merchant)` route group in `mobile/src/app/`
+  — confirmed via `grep`, matching what JWA-51/Dany's own independent
+  check found at 12:25Z).
+
+Verified present and complete at the top level (each got a clearly
+separated "v2 (planned)" section appended, not a rewrite of the live v1
+content, per `store/compliance/README.md`'s own stated discipline):
+- `store/apple-app-privacy.md`, `store/google-data-safety.md`,
+  `store/content-rating.md` — each now has a "## v2 (planned) — once the
+  multi-category marketplace ships (JWA-45)" section covering: new
+  merchant/business data (conditional on whether onboarding data is ever
+  entered through the app vs. handled offline by an admin — flagged as
+  unresolved, not assumed either way), the `confirm_age` checkout
+  attestation (order-level, not a stored birthdate — flagged as probably
+  not needing a new Apple "age" data-type declaration, but unconfirmed),
+  prescription/OTC purchase history (flagged as a real open question about
+  where Apple's current Health & Fitness category line falls, not
+  resolved here), unchanged financial-info answer (still COD-only), and
+  that alcohol/tobacco declarations stay unneeded unless the owner
+  resolves `licensing-checklist-*.md` §6 to "yes".
+- `README.md` (root) — already said "Elak (إلك)" in the title and had a
+  "v2 — expanding beyond restaurants (in progress, see JWA-45)" section
+  pointing at `SPEC_MULTISTORE.md` and `store/compliance/`, with an
+  explicit "not implemented as of 2026-12-23" statement matching the
+  actual repo state I re-checked.
+- `store/README.md` — already said "Elak (إلك)" in the title and has a
+  `compliance/` row in its contents table describing this folder as "v2
+  (JWA-45) research only — not live", plus the same "does not update the
+  live listing/privacy/rating files" discipline. No further name changes
+  needed in either README — both were already on "Elak", not an older
+  working name.
+
+Checks run this session (docs-only task, so the relevant checks are
+content/consistency checks, not `npm test`/`tsc`):
+- Read every file in `store/compliance/` end-to-end (`tail -c 300` on each)
+  to rule out the prior session's crash having cut one off mid-sentence —
+  all ten files end on a complete sentence/table row.
+- `grep -c '^## '` on each AR/EN pair under `store/compliance/` — section
+  counts match exactly (8/8, 8/8, 6/6, 10/10, 4/4), so no AR file is
+  missing a section its EN twin has or vice versa.
+- `grep` across all ten files for overconfident legal citations (e.g. "Law
+  No. X of year Y", "القانون ينص على", "according to Palestinian law") —
+  zero matches; every substantive claim is phrased as a question, matching
+  the task's explicit "لا تدّع التحقق من نصوص قوانين" instruction.
+- `grep -n '^## v2'` on the three top-level Apple/Google/rating docs —
+  confirmed the v2 section exists in all three, not just some.
+- Re-read `SPEC_PALESTINE.md` and `SPEC_MULTISTORE.md` in full before
+  reviewing anything, per instructions.
+
+Could NOT verify:
+- Any actual Palestinian law, ministry procedure, licensing fee, or
+  document requirement named in `licensing-checklist-*.md` — this agent
+  had no internet access in this sandbox for this task either; every item
+  is a question for a lawyer and the named office, not a researched fact.
+  This is the central, stated limitation of this entire task, not an
+  afterthought.
+- Apple's/Google's current published policy wording — same reason;
+  `app-store-policy-notes-*.md` is explicitly flagged as historical
+  general knowledge, not a current citation.
+- Whether the owner will ever actually sell alcohol/tobacco at all —
+  treated throughout as an open decision, not a default, since
+  `SPEC_MULTISTORE.md`'s category list has no dedicated category for
+  either.
+- Whether the "v2 (planned)" sections added to `apple-app-privacy.md` /
+  `google-data-safety.md` / `content-rating.md` will still match reality
+  once JWA-46/47/48 actually land — by design they say "re-verify before
+  answering," since those siblings were still changing schema/routes
+  while this task ran (confirmed via JWA-51/Dany's log at 12:30Z showing
+  `store_categories`/`stores` landing mid-session).
+- Did not touch `mobile/src/lib/i18n.tsx` or any other mobile/server code
+  — confirmed not needed, since this task adds no app-facing UI strings,
+  only markdown docs.
+
+## JWA-48 — Mobile v2 (تاجر ومندوب): واجهة التاجر وتعديلات المندوب — Jwan (bf07e043) — 2026-12-23T16:45Z
+
+Resumed after a prior run on this same issue hit the session limit before
+logging anything here. Read SPEC_PALESTINE.md and SPEC_MULTISTORE.md
+first, then checked current repo state instead of restarting from zero,
+per the wake instructions.
+
+Found: `mobile/src/app/(merchant)/` (`index.tsx`, `products.tsx`,
+`product/new.tsx`, `account.tsx`, `_layout.tsx`) and the courier
+delivery-code/failed-delivery UI in `mobile/src/app/(courier)/index.tsx`
+already existed on disk, fully matching SPEC_MULTISTORE.md's mobile
+requirements — written by the prior (crashed) run, which never got to
+commit its own log entry. I did **not** rewrite any of this; I verified
+it line by line against the spec and the API contract instead:
+
+- Merchant orders inbox (`(merchant)/index.tsx`): polls `GET
+  /merchant/orders` every 8s, gold banner + gold border visual alert on
+  `placed` orders (sound-less per spec), accept/reject/preparing/ready
+  buttons matching `POST /orders/:id/status`, call-customer button.
+- Merchant products (`(merchant)/products.tsx`): availability `Switch`
+  (`PATCH /products/:id {available}`), inline price + stock editing,
+  stock input only shown for `unit: 'piece'` (matches API.md: stock_qty
+  is only tracked for piece-unit products), "+ add product" ->
+  `product/new.tsx` (`POST /stores/:id/products`).
+- Merchant account (`(merchant)/account.tsx`): store open/closed
+  `Switch` (`PATCH /stores/:id {is_open}`), store phone edit (validated
+  via `isPalestinianPhone`, shared with registration — no duplicated
+  rule), language/support/logout.
+- Courier (`(courier)/index.tsx`): looks up `requires_delivery_code` from
+  `GET /categories` by the order's `store.category` slug; shows a 4-digit
+  code input before "Delivered" only when required (`POST
+  /orders/:id/status {status:'delivered', delivery_code}`), surfaces
+  `attempts_remaining` from 409 `bad_delivery_code`, and a "Could not
+  deliver" button with a reason picker (`customer_unreachable`,
+  `wrong_address`, `refused`, `other`) -> `{status:'delivery_failed',
+  reason}`.
+- `(auth)/register.tsx`: role toggle is only `customer`/`courier` — the
+  spec's "سجل التسجيل لا يعرض تاجر/إدارة أبدا" rule — confirmed by
+  reading the full file, not just grepping for the word "merchant".
+- i18n: all AR/EN keys referenced by the above (`newOrder`, `callCustomer`,
+  `storeOpen`/`storeClosed`, `deliveryCode`/`enterDeliveryCode`/
+  `confirmDelivery`, `couldNotDeliver` + 4 reason keys,
+  `err_bad_delivery_code`/`err_delivery_code_locked`, unit_* for
+  piece/kg/g/l/ml, etc.) exist in both language tables in
+  `mobile/src/lib/i18n.tsx` — did not touch this file since nothing was
+  missing.
+
+**Bug found and fixed (server side, not mobile):** the merchant orders
+inbox's call-customer button can never work as shipped. `orderView` in
+`server/src/app.js` only ever passed through the raw `customer_id`
+integer via `...rest`; there was no `customer` object on the response at
+all. The mobile code (written speculatively, with an honest comment
+flagging the assumption) reads `o.customer?.name` / `o.customer?.phone`,
+which were always `undefined` — so the name never showed and the call
+button (`o.customer?.phone ? <Button .../> : null`) never rendered for
+any merchant, ever. Root cause: `orderView` was last touched by JWA-46
+(backend v2 migration, also assigned to me, now `done`/tests-green) and
+simply never added this field — it's a gap in the backend contract, not
+a mobile bug, but it directly breaks this task's "زر اتصال" requirement,
+so I fixed it rather than filing a cross-agent blocker for one line:
+- `server/src/app.js` `orderView`: added `customer: {name, phone} | null`,
+  populated only when the viewer (`req.user.role`) is `merchant` or
+  `admin` (customer/courier views of the same order omit it, matching how
+  `courier` contact info is already gated by role/status elsewhere in the
+  same function).
+- `server/test/api.test.js`: extended the existing
+  "GET /merchant/orders filters by status and is isolated per store" test
+  to assert `placed.customer.name`/`.phone` are present — this is a real
+  assertion against a live `setup()` DB + HTTP call, not a mock; it failed
+  before my fix (field was `undefined`) and passes after.
+- `API.md`: documented the new field under the Merchant section, dated,
+  with the reason it was missing.
+
+Verified, this session, each by actually running it (not assumed):
+- `cd mobile && npx tsc --noEmit` -> exit 0, clean, no errors.
+- `cd mobile && EXPO_OFFLINE=1 CI=1 npx expo export --platform android`
+  -> succeeded, bundled 1172 modules, produced `dist/`.
+- `cd server && npm test` -> **33/33 passing**, both before my server
+  change (confirming JWA-46's migration is in fact complete and stable
+  now, unlike earlier in the day) and after it (confirming the fix didn't
+  regress anything).
+
+Could NOT verify:
+- Any of this on a real device/simulator or emulator — no such
+  environment in this sandbox; only `tsc` + offline `expo export` +
+  reading the code against the API contract.
+- The interactive runtime behavior of the gold "new order" banner/alert
+  (e.g. does it actually draw attention vs. just existing in the DOM) —
+  no way to visually render RN components headlessly here.
+- RTL layout correctness for the screens above (no visual rendering
+  available); the code uses the same `Row`/`Card` primitives as the rest
+  of the app, which other agents' QA already treated as RTL-safe.
+- `POST /merchant/products/bulk` is documented and has a passing server
+  test, but has no mobile UI per SPEC_MULTISTORE.md (the spec lists it
+  under the *API* contract, not under "Mobile app changes" — intentionally
+  not built).
+- Separately noticed but NOT fixed (out of scope for this issue, flagging
+  for whoever owns admin/JWA-46 follow-up): `GET /merchant/orders` as
+  called by an `admin` ignores `?store_id=` entirely and returns all
+  orders unfiltered, even though `API.md`'s Merchant section says "admin:
+  must pass `?store_id=` to pick a store." Only affects the admin role,
+  not the merchant/courier mobile work in this issue.
+
+Scope discipline: did not touch `app/(customer)` (Rose's JWA-47 area) or
+any other mobile file beyond confirming they weren't involved. The only
+non-mobile change is the one-field `orderView` fix above, which I made
+directly because I am also JWA-46's assignee and its tests are green;
+logged here in full either way per SPEC_PALESTINE.md's logging rule.
+
+[JWA-48 / Jwan addendum, 2026-12-23T16:50Z]: While writing the log entry
+above, another agent (Rewan, presumably JWA-46 follow-up) rewrote
+`server/src/app.js`, `API.md`, and `server/test/api.test.js` out from
+under me mid-session (confirmed via the sandbox's own "file modified since
+you last read it" guard on two of the three edits). Re-checked after the
+dust settled rather than assuming my change survived:
+- My one-line `customer: {name,phone}|null` addition to `orderView` in
+  `app.js` is still present (it's additive, didn't conflict with whatever
+  else Rewan changed there).
+- My API.md documentation line for that field is still present (Rewan's
+  rewrite restructured the whole file but kept my addition).
+- My test assertion in `server/test/api.test.js` is still present and
+  still passing.
+- Re-ran `cd server && npm test` (34/34 green, one more test than my
+  33/33 earlier — not from me) and `cd mobile && npx tsc --noEmit` (exit
+  0) one more time after all this settled, to be sure nothing regressed.
+
+## JWA-47 — Mobile v2 (عميل): شبكة الفئات، البحث، المتجر والمنتجات والخيارات، السلة، الدفع، رمز التسليم — Jwan (bf07e043) — 2026-12-23T16:40Z
+
+Resumed after an earlier run on this exact issue hit the session limit
+before logging anything. Read SPEC_PALESTINE.md and SPEC_MULTISTORE.md
+again, then checked `mobile/src/app/(customer)/**` and the shared `lib/*`
+files on disk instead of restarting from zero (per the wake instructions).
+
+Found the entire customer-facing v2 surface already written by that
+earlier (crashed) run: category grid + search home (`(customer)/index.tsx`),
+category store list (`category/[slug].tsx`), mall screen with child stores
+(`mall/[id].tsx`), store screen with unit steppers (piece/kg/g/l/ml),
+option-group bottom sheet, stock badges, out-of-stock/prescription
+disabling (`store/[id].tsx`), per-store cart with switch-store confirmation,
+substitution toggle, age-confirmation checkbox, COD-limit warning
+(`cart.tsx` + `lib/cart.tsx`), and order tracking with the delivery code
+shown prominently (`order/[id].tsx`). I did not rewrite any of this; I
+read it line by line against SPEC_MULTISTORE.md and API.md, then verified
+it against the **live server**, not just types:
+
+- `cd mobile && npx tsc --noEmit` -> clean, exit 0.
+- `cd mobile && EXPO_OFFLINE=1 CI=1 npx expo export --platform android` ->
+  succeeded (1172 modules bundled, `dist/` produced, then deleted — it's
+  a build artifact, not a tracked file).
+- `cd server && npm test` -> 34/34 passing (JWA-46's migration is stable
+  now; this fluctuated earlier in the day per other agents' log entries,
+  it is not fluctuating anymore as of this run).
+- Ran a disposable server (`DB_PATH=/tmp/jwa47-smoke.sqlite`, seeded,
+  started on port 3911, killed and deleted when done — never touched any
+  shared DB file) and exercised the exact flows the mobile client makes:
+  `GET /categories`, `GET /stores?category=`, mall `?mall_id=` children,
+  `GET /stores/:id` with an option-bearing product, `GET /search`, placing
+  a real order with a chosen option (phone case colour) end-to-end, a
+  `prescription_required` rejection, an `age_confirmation_required`
+  rejection, a `cod_limit_exceeded` rejection on a 1900₪ phone order
+  (mobile_shop's 1500₪ cap), a substitution order with notes, and the
+  full courier lifecycle (`accepted`→`preparing`→`ready`→claim→`picked_up`
+  → wrong delivery code → `bad_delivery_code` with `attempts_remaining`
+  → correct code → `delivered`). Every one of these matched what the
+  mobile code expects — except two real contract bugs, found by actually
+  running it, not by reading:
+
+**Bugs found in the live server response shape (not fixed server-side —
+out of scope for JWA-47, and `server/src/app.js` is being edited
+concurrently by Rewan/JWA-46; fixed client-side instead so the app is
+correct regardless of when/whether the server side gets patched):**
+1. `GET /stores/:id` is documented in `API.md` to embed
+   `category_info: StoreCategory` on the store object; the live server
+   does **not** send it (confirmed by curling it directly — the field is
+   simply absent). The customer app's `store/[id].tsx` relied on this
+   for substitution/COD-limit/age metadata passed into the cart, so
+   every store's substitution toggle and COD-limit warning was silently
+   broken for every category. Fixed in `store/[id].tsx` by falling back
+   to the already-working, already-cached `GET /categories` list (keyed
+   by `store.category` slug) when `category_info` is absent — this also
+   means the fix keeps working with no further change if the server
+   later starts sending the field.
+2. `API.md` documents `Order.items[].options` as
+   `[{choice_id, label, price_delta_cents}]`; the live server actually
+   returns the field as `options_snapshot`, with each entry carrying
+   `option_id`/`option_name` in addition to those three. Confirmed via a
+   real `POST /orders` + `GET /orders/:id` round trip with a chosen
+   option. `order/[id].tsx` was reading `i.options` (always `undefined`
+   at runtime, so chosen options such as phone colour never showed on
+   the tracking screen) — fixed the field name in `api.ts`'s `OrderItem`
+   type and in `order/[id].tsx` to read `options_snapshot`.
+   `mobile/src/lib/i18n.tsx`: added the one missing `err_locked_pending_admin`
+   key (AR+EN) — the courier screen's own code comment claimed `errText`
+   falls back to it for the 5th-failed-attempt lockout, but the key
+   didn't exist yet, so it was silently showing the generic "something
+   went wrong" message instead of the lockout-specific one.
+3. Re-ran `npx tsc --noEmit` (clean) and the live-server smoke test above
+   a second time after these two client fixes to confirm both the
+   substitution/COD-limit path and the options-on-tracking-screen path
+   now work end to end against the real server, not just type-check.
+
+Did NOT flag these as a blocking cross-agent issue/interaction because
+both are fully fixable and now fixed on the client side alone; Rewan/
+JWA-46 can fix the server shape or API.md whenever convenient without
+this app breaking either way.
+
+Could NOT verify:
+- Any of this on a real device/emulator/simulator — no such environment
+  in this sandbox; verification is `tsc` + offline `expo export` + a real
+  (but local, disposable, non-shared) server round trip.
+- RTL layout correctness by eye (no visual rendering available here) —
+  the screens use the same `Row`/`isRTL`-aware primitives (`lib/ui.tsx`)
+  as the rest of the app; `I18nManager.forceRTL` wiring in `lib/i18n.tsx`
+  was pre-existing, not touched.
+- `below_minimum_order`, `out_of_delivery_range`, `store_closed`,
+  `invalid_options` paths — these are server-validated and surfaced via
+  the existing generic `errText(t, e.code)` mapping (all have AR/EN
+  strings already), but I didn't individually trigger every one of them
+  against the live server; only the ones listed above were exercised with
+  a real request.
+- The interactive bottom-sheet option picker and kg/l stepper's actual
+  on-screen feel (rounding, tap targets) — read the code, didn't drive it
+  with a real touch input.
+
+Scope discipline: only touched `mobile/src/app/(customer)/store/[id].tsx`,
+`mobile/src/app/(customer)/order/[id].tsx`, `mobile/src/lib/api.ts`, and
+`mobile/src/lib/i18n.tsx` (additive keys only, per the shared-file rule).
+Did not touch `server/src/*`, `(merchant)/*`, or `(courier)/*` — those are
+JWA-46/48/49's areas, already logged separately above.
+
+## JWA-46 — Backend v2 — completion pass — Jwan (bf07e043) — 2026-12-23T16:55Z
+
+Resumed after this exact issue's previous run hit the session limit mid-work.
+Per the wake instructions, did **not** restart from zero: read this file and
+the live state of `/home/jwan/delivery-workspace` first. Found that an
+earlier (crashed) run of this same issue had already landed essentially the
+whole backend contract — `server/src/{db,app,domain,seed}.js` fully migrated
+to v2 (stores/categories/products/options, atomic stock, delivery codes,
+cod_limit, age confirmation, prescription gating, merchant/admin routes,
+bulk import, search, rate limiting) with `npm test` at 32/32 green before I
+touched anything. Rather than re-deriving all of that, I read it end-to-end
+against `SPEC_MULTISTORE.md` and the live `API.md`, looking specifically for
+the gaps the task explicitly calls out (concurrent-order stock race, 5-wrong-
+code lockout, cod limit, age confirmation, prescription block, merchant
+isolation) and for any drift between `API.md` (written before the code, per
+this issue's own instructions) and what the shipped code actually does.
+
+Found and fixed, each with a new/updated test (`server/test/api.test.js`,
+now 34 tests, all passing):
+1. **No test actually exercised the concurrent-order race** the task calls
+   out by name ("المخزون في سباق طلبين"). The existing out-of-stock test was
+   sequential. Added a new test that fires two `POST /orders` for the same
+   product (`stock_qty=1`, both requesting qty 1) via `Promise.all`, and
+   asserts exactly one gets `201` and the other `409 out_of_stock`, with
+   final `stock_qty=0`. This passed on the first try — confirming the
+   existing transaction code (`BEGIN`/re-check/decrement/`COMMIT`, no
+   `await` inside the critical section, on top of `node:sqlite`'s
+   synchronous `DatabaseSync`) is correctly atomic — but the rule had no
+   regression coverage before this.
+2. **Real bug**: `orderView()` in `app.js` destructured `delivery_code_locked`
+   out of every order response and never put it back, for *any* viewer —
+   so once an order got locked after 5 wrong delivery-code attempts (the
+   SPEC's own escalation rule — "lock to admin"), there was no way for a
+   merchant or admin to see that an order needed attention short of a
+   courier trying the code again and getting `locked_pending_admin`. Fixed
+   by exposing `delivery_code_locked: Boolean(...)` on every order view
+   (the actual 4-digit code itself still never leaves the customer's own
+   view — only the boolean flag). Extended the existing lockout test to
+   assert a merchant's `GET /orders/:id` shows `delivery_code_locked: true`
+   and that an admin can then resolve it (`POST .../status` with no code,
+   bypassing the check).
+3. **Real gap vs. `API.md`'s own documented admin rules**: `POST
+   /admin/stores` accepted any `mall_id` with no validation at all — a mall
+   could be nested inside another mall, and `mall_id` could point at a
+   non-mall store. Implemented the two checks `API.md` already described
+   (`422 mall_cannot_be_nested`, `422 invalid_mall_id`) and added a test.
+4. **Real bug, flagged by the JWA-47 (Mobile v2 customer) agent's log entry
+   just above this one**: `GET /stores/:id` was documented (and the mobile
+   app was built against) returning `store.category_info`, but the server
+   never actually sent it — mobile had already worked around this with a
+   client-side fallback to `GET /categories`. Fixed at the source: `GET
+   /stores/:id` now embeds `category_info` on the store object, added a
+   test asserting it. Did not touch the mobile fallback — it's harmless
+   and now simply redundant. Did **not** rename the server's
+   `order_items[].options_snapshot` field to `options` to match the
+   original `API.md` draft that same log entry flagged, because the
+   mobile customer app had *already* been fixed to read
+   `options_snapshot` — renaming the server now would re-break the mobile
+   code that JWA-47 just got working against live reality. Fixed the
+   documentation instead (see below), which is the right direction per
+   `API.md`'s own header: later reality (tests + what mobile actually
+   verified against a live server) is authoritative over an earlier draft.
+5. **`API.md` reconciliation** (this file was written before the code per
+   this issue's own instructions, and was never updated once the
+   implementation diverged from the draft in several places — risky, since
+   "مرجع العقد... يعتمد عليه وكلاء الموبايل" is literally this issue's
+   charge). Fixed every drift I could find between the doc and the tested
+   code: `invalid_item`/`item_unavailable` (doc said these were renamed to
+   `invalid_product`/`product_unavailable`; the shipped code kept the v1
+   names — documented the real names, did not rename working/tested code);
+   `cannot_order_from_mall` (doc said `store_is_mall`); `invalid_quantity`
+   as its own 422 code (doc said generic 400 `validation`);
+   `cod_limit_cents` is enforced regardless of `payment_method`, not only
+   for cash (doc said "only when cash"); the stock-decrement description
+   (doc described a single conditional `UPDATE`; actual code is a
+   read-then-write *inside* one transaction with no `await`, which is
+   still atomic for the reason in point 1 above, just a different
+   mechanism — rewrote the description to match); `locked_pending_admin`
+   as the error for interacting with an already-locked order (doc said
+   `delivery_code_locked`, which is actually the boolean *field* name, not
+   an error code); `GET /merchant/orders` for an admin returns *all*
+   orders unfiltered, there is no `?store_id=` support on this endpoint at
+   all (doc said admin must pass `?store_id=` — this exact bug was also
+   independently flagged by the JWA-48 merchant/courier agent earlier in
+   this file); added the previously-undocumented admin/merchant error
+   codes (`unknown_category`, `mall_cannot_be_nested`, `invalid_mall_id`,
+   `mall_cannot_have_products`, `store_id_required`) to the error-code
+   reference; removed a false claim that order lines get merged
+   server-side by `(product_id, options)` (they don't — each `items[]`
+   entry becomes its own row, independent of others). Added a status note
+   at the top of `API.md` stating it's now a post-implementation,
+   test-verified document rather than a pre-implementation draft.
+6. Updated `README.md`'s status table and the stale "v2 not implemented"
+   closing section (checklist item 6 still said "create restaurant
+   accounts through the database", pointed it at `create-merchant.js` /
+   `POST /admin/merchants` instead) and `server/DEPLOY.md`'s pre-deploy
+   note, which still said `npm test` was red (2/19, 6/19) from when it was
+   read mid-migration by the JWA-50 agent — replaced with the current
+   34/34-green status and a reminder to re-run it before any real deploy
+   rather than trusting a written-down number.
+
+Verification actually run (not just read):
+- `cd server && npm test` → **34/34 green**, multiple times across all the
+  edits above.
+- `node --check` on every touched `server/src/*.js` file.
+- `cd mobile && npx tsc --noEmit` → clean, exit 0, re-run after the
+  `category_info` server change to confirm it didn't regress the mobile
+  client (it's an additive field; the mobile fallback code already
+  handles both its presence and absence).
+
+Could NOT verify:
+- `npm audit` — fails in this sandbox with a self-signed-certificate TLS
+  error reaching the npm registry, same limitation other agents hit
+  earlier in this file; not retried further since it's a sandbox network
+  restriction, not a code issue.
+- Any real Docker/Fly deploy, or running on a real device/emulator — both
+  out of this issue's scope (JWA-50 and the various mobile issues own
+  those, respectively) and forbidden/unavailable in this sandbox anyway.
+- RTL rendering by eye — no visual rendering available here; not this
+  issue's concern (no UI).
+- Whether `store/compliance/` and `store/legal/*` fully match what the v2
+  app collects — explicitly QA/JWA-51's job, flagged as still open there.
+
+Status: marking this issue **done**. All business rules the issue named by
+name (stock race, 5-wrong-code lockout, cod limit, age confirmation,
+prescription block, merchant isolation) now have explicit passing tests;
+`API.md` has been reconciled against the tested implementation rather than
+left as a stale pre-implementation draft; `npm test` is green; `README.md`/
+`server/DEPLOY.md` reflect current reality. JWA-51 (QA/security) and
+JWA-47 (mobile customer v2, already reported done above) remain the
+downstream consumers of this work and are tracked separately.
+
+## JWA-51 — QA وأمان نهائي لـ v2 — Dany (490b7bd3) — 2026-12-23T16:47Z (final)
+
+Woken by the platform (`issue_blockers_resolved`) after re-checking the issue
+API confirmed all five blockers (JWA-46/47/48/49/50) are now `status: done`.
+Re-read `SPEC_PALESTINE.md` and `SPEC_MULTISTORE.md` again before starting,
+per this issue's own instruction, since the implementation may have diverged
+from the spec text by the time it actually shipped. Did **not** modify any
+code — read-only review per the task's "لا تعدل الكود" rule, including
+`mobile/src/lib/i18n.tsx` (read, not touched — no missing key needed adding).
+
+Ran, fresh, not trusted from any sibling's log:
+- `cd server && npm test` → **34/34 pass**.
+- `cd mobile && npx tsc --noEmit` → clean, exit 0.
+- `cd mobile && EXPO_OFFLINE=1 CI=1 npx expo export --platform android` →
+  succeeded (1172 modules, `dist/` produced then deleted — build artifact).
+- `npm audit` in both `server/` and `mobile/` (worked around the sandbox's
+  `SELF_SIGNED_CERT_IN_CHAIN` proxy issue with
+  `NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt`, per Scope's
+  earlier-logged workaround): same findings as v1 — 1 high `zod@3.23.8`
+  advisory in the server (mitigated by explicit `.max()` bounds everywhere,
+  not formally fixed), 14 Expo/EAS build-tooling advisories in mobile
+  (build-time only, not shipped in the app bundle).
+
+Read `server/src/app.js` end-to-end (535 lines) specifically for: the
+inventory race, the 5-wrong-code delivery lockout, `cod_limit_cents`
+enforcement, age/prescription gating, and merchant/admin authorization +
+cross-store leakage — confirmed each has a real, passing, non-mocked test in
+`server/test/api.test.js` (not just present in the diff), including the
+concurrent `Promise.all` race test and the full lockout-then-admin-resolves
+flow. Found no cross-store leakage in any reachable path: `ownsStore()` gates
+every merchant mutation using the product's own re-fetched `store_id`;
+`canSee()` gates every order read by role; mall nesting/products are
+rejected server-side. Found one **latent, non-exploited** defense-in-depth
+gap: `orderView()`'s merchant/admin customer-PII block checks role but not
+`store_id` ownership itself — safe today only because every call site
+already pre-filters by store, not safe by construction. Logged as defect #3
+in `QA_REPORT_V2.md`, not fixed (out of scope, read-only task).
+
+Reviewed every new v2 mobile screen under `(customer)/*` and `(merchant)/*`
+for RTL: all use the already-vetted `Row` primitive
+(`isRTL ? 'row-reverse' : 'row'`); found one cosmetic (non-RTL) i18n gap —
+`${x} min` hardcoded in English in two screens even when the UI language is
+Arabic.
+
+**Most important finding, because it's exactly what this issue was asked to
+check**: cross-referenced `store/legal/privacy-policy-{ar,en}.md` and
+`store/legal/terms-{ar,en}.md` — the actual consumer-facing legal docs —
+against what the shipped v2 app/server collect. Grepped both language pairs
+for every v2-specific term (pharmacy/صيدلية, prescription/وصفة,
+merchant/تاجر, mall/مول, delivery code/رمز التسليم, age-restricted) and
+found **zero real mentions** (a couple of substring false-positives on
+"البريد الإلكتروني" = email, not "إلكترونيات" = electronics). These four
+files still describe a restaurant-only app, identical to the v1 text —
+no mention that pharmacies/prescriptions, electronics spending caps,
+merchant accounts (a new PII-holding account type that can see customer
+name/phone), or age confirmation exist now. This is a real,
+owner-actionable gap, separate from `store/compliance/*`'s already-
+self-declared "research-only, not legal advice" drafts. Also found (lower
+stakes): `store/README.md`, `store/compliance/README.md`, and the "v2
+(planned)" sections of `store/apple-app-privacy.md` /
+`store/google-data-safety.md` / `store/content-rating.md` still say v2 is
+"not live yet" / "planned" — false as of today, even though the substance
+underneath those sections (confirm_age is order-level only, card stays
+cash-only, onboarding docs are collected offline) still reads as correct
+against the shipped code. Root cause: the top-level `README.md` was kept
+current by the engineering agents as v2 landed, but nobody went back to flip
+the `store/`-level docs from "planned" to "shipped" once JWA-46 through
+JWA-50 actually finished.
+
+Wrote the full verdict, defect list (6 items, severity-ranked, none
+blocking), and "could not verify" section to
+`/home/jwan/delivery-workspace/QA_REPORT_V2.md`: **overall PASS**. The one
+item flagged as needing real owner action before a store submission is the
+stale legal-docs gap above (needs a lawyer-reviewed update, not an
+engineering fix); everything else is a known, already-logged, non-blocking
+item (zod advisory, mobile build-tooling advisories) or a low-severity
+code-quality note (defects #3-#5) left for a future, non-urgent cleanup
+pass.
+
+Could NOT verify (unchanged limitations from every prior agent's log in
+this file): any real device/simulator run (RTL mirroring after restart,
+touch feel, visual banner prominence); the zod advisory's actual
+exploitability (no internet access to read the GHSA detail beyond `npm
+audit`'s summary); any live Palestinian regulatory fact or Apple/Google's
+current published policy wording (both explicitly out of engineering scope,
+already flagged by `store/compliance/*` itself).
+
+Marking JWA-51 **done**.
+
+## JWA-52 — تحديث مسودات الخصوصية والشروط ووثائق المتجرين لـ v2 — Pup (684ee524) — 2026-12-23
+
+Read `QA_REPORT_V2.md` §6 and defect #1 (the task's own pointer) plus
+`SPEC_MULTISTORE.md` for exact v2 field names/values before writing
+anything, so the updated text matches the shipped schema rather than
+engineering guesswork: `store_categories` (restaurant, grocery, pharmacy,
+mall, electronics, mobile_shop, bakery, butcher, greengrocer,
+flowers_gifts, other), `cod_limit_cents` (1500 ILS for electronics/
+mobile_shop), `requires_delivery_code` (pharmacy/electronics/mobile_shop,
+5-wrong-attempt lockout), `requires_prescription` (listed but never
+orderable in-app, 422 `prescription_required`), `age_restricted` +
+`confirm_age` (order-level attestation only, no stored DOB),
+`allows_substitution` (grocery/greengrocer/butcher), and the
+merchant-sees-customer-name/phone behavior in `orderView()` scoped to the
+merchant's own `store_id`. Did **not** touch `server/` or `mobile/`, per
+the issue's own rule — docs only.
+
+Rewrote all four consumer-facing legal drafts to actually describe v2,
+closing the exact gap QA/JWA-51 flagged (grep for pharmacy/صيدلية,
+electronics/إلكترونيات, prescription/وصفة, merchant/تاجر, mall/مول,
+delivery_code/رمز التسليم, age_restricted now returns real matches, not
+false positives on "البريد الإلكتروني"):
+- `store/legal/privacy-policy-{ar,en}.md`: generalized "restaurant" to
+  "multi-category marketplace"; added a merchant/store-data subsection
+  (business data collected by admin at onboarding, licensing docs stay
+  outside the app); documented the COD limit, age-confirmation-is-
+  order-level-only, prescription-items-are-never-collected-through-the-
+  app, delivery-code, and allow-substitution behaviors under "Data we
+  collect"; and — the single most material change — added to "Who we
+  share your data with" that a store's merchant account now sees the
+  ordering customer's **name and phone number** (not just the delivery
+  address) once an order is placed with that store, scoped to that
+  store's own orders only, matching `orderView()`'s actual gating.
+- `store/legal/terms-{ar,en}.md`: added a new §4 "Merchant (store)
+  accounts" section (admin-created, store-scoped visibility, no
+  marketing use of customer PII outside order fulfillment — a contractual
+  mirror of the privacy-policy change above, not just a data-collection
+  disclosure); expanded §5 "Placing and paying for orders" with the
+  pharmacy-prescription block, the electronics/mobile_shop 1500 ILS COD
+  cap, age confirmation, delivery code, mall-is-a-container/never-
+  receives-orders, and substitution opt-in; added a new §6 "Returns,
+  substitution, and refunds" that states the general principles (platform
+  is an intermediary; prescription/age-restricted items have no return
+  scenario; delivery-fee refund conditions) but explicitly flags that the
+  detailed per-category rules in
+  `store/compliance/returns-refunds-policy-{ar,en}.md` are **still an
+  unreviewed internal research draft, not yet adopted** — did not merge
+  that draft's specific numeric windows (24–48h pharmacy, 7-day
+  electronics, etc.) into the live Terms, since `returns-refunds-
+  policy-ar.md` §7 itself says that merge should happen only after a
+  lawyer and the owner approve it, which has not happened.
+- All four files keep (and slightly extend) the existing "draft — not
+  legal advice, needs licensed-lawyer review, does not verify any
+  Palestinian law" banner and placeholder fields; none of this work
+  claims legal verification of anything.
+
+Fixed the stale "not live yet"/"planned" framing QA/JWA-51 flagged, while
+preserving the substance underneath (which QA already confirmed was still
+accurate against the shipped code):
+- `store/README.md`: `compliance/` row no longer says v2 "does not exist
+  in the shipped code yet" — now says v2 is built and shipped, and
+  explicitly distinguishes that from `compliance/`'s own still-unreviewed
+  research drafts (shipping code didn't resolve those open legal
+  questions).
+- `store/compliance/README.md`: same distinction — v2 the product is
+  live; the drafts inside this specific folder (licensing checklist,
+  returns-refunds proposal, onboarding requirements, merchant-agreement
+  draft) remain unconfirmed by any lawyer or ministry, which shipping
+  code cannot change.
+- `store/apple-app-privacy.md`, `store/google-data-safety.md`,
+  `store/content-rating.md`: each "v2 (planned)... **Not live yet**"
+  header rewritten to "v2 — built and shipped", with the per-bullet
+  "planned `confirm_age` checkbox" / "once pharmacy ships" phrasing fixed
+  to present tense since pharmacy/age-confirmation/merchant data are now
+  live; left every bullet's actual open question untouched (e.g. whether
+  pharmacy purchase history needs its own Apple/Google health-data
+  declaration, whether alcohol/tobacco content rating changes) since those
+  are genuinely still unresolved, not stale "not live" framing.
+
+Did not touch `server/` or `mobile/`. Did not invent or assert any
+Palestinian legal fact, Apple/Google policy wording, or final numeric
+return window — every new clause either states what the shipped code
+does (verifiable in `server/src/app.js` + `SPEC_MULTISTORE.md`) or
+explicitly defers to the not-yet-approved `store/compliance/*` drafts and
+a licensed lawyer, consistent with every prior agent's logged limitation
+in this file (no internet access, no authority to confirm Palestinian law
+or current Apple/Google guideline wording).
+
+Marking JWA-52 **done**.

@@ -11,33 +11,78 @@ export function openDb(path = process.env.DB_PATH || ':memory:') {
       password_hash TEXT NOT NULL,
       name TEXT NOT NULL,
       phone TEXT,
-      role TEXT NOT NULL CHECK (role IN ('customer','courier','restaurant','admin')),
-      restaurant_id INTEGER,
+      role TEXT NOT NULL CHECK (role IN ('customer','courier','merchant','admin')),
+      store_id INTEGER,
       is_deleted INTEGER NOT NULL DEFAULT 0,
       deleted_at TEXT,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
-    CREATE TABLE IF NOT EXISTS restaurants (
+    -- Seeded, stable reference data. Stable slugs (not surrogate ids) so other
+    -- tables (stores.category) and API query params can reference categories
+    -- without a join just to resolve a name.
+    CREATE TABLE IF NOT EXISTS store_categories (
+      slug TEXT PRIMARY KEY,
+      name_ar TEXT NOT NULL,
+      name_en TEXT NOT NULL,
+      icon TEXT NOT NULL,
+      age_restricted INTEGER NOT NULL DEFAULT 0,
+      cod_limit_cents INTEGER,
+      requires_delivery_code INTEGER NOT NULL DEFAULT 0,
+      allows_substitution INTEGER NOT NULL DEFAULT 0,
+      default_prep_minutes INTEGER NOT NULL DEFAULT 15
+    );
+    CREATE TABLE IF NOT EXISTS stores (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       name TEXT NOT NULL,
-      cuisine TEXT NOT NULL,
+      category TEXT NOT NULL REFERENCES store_categories(slug),
+      mall_id INTEGER REFERENCES stores(id),
       description TEXT,
       city_id TEXT NOT NULL DEFAULT 'ramallah',
       lat REAL NOT NULL,
       lng REAL NOT NULL,
       address TEXT NOT NULL,
+      phone TEXT,
+      opening_hours TEXT,
       min_order_cents INTEGER NOT NULL DEFAULT 0,
       prep_minutes INTEGER NOT NULL DEFAULT 20,
       is_open INTEGER NOT NULL DEFAULT 1
     );
-    CREATE TABLE IF NOT EXISTS menu_items (
+    CREATE TABLE IF NOT EXISTS products (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
-      restaurant_id INTEGER NOT NULL REFERENCES restaurants(id) ON DELETE CASCADE,
+      store_id INTEGER NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
       category TEXT NOT NULL,
       name TEXT NOT NULL,
       description TEXT,
       price_cents INTEGER NOT NULL CHECK (price_cents >= 0),
+      sku TEXT,
+      unit TEXT NOT NULL DEFAULT 'piece' CHECK (unit IN ('piece','kg','g','l','ml')),
+      -- NULL = stock not tracked for this product. Decremented atomically with
+      -- the order insert. Declared INTEGER but kg/l products may carry a
+      -- fractional remainder (e.g. 2.5kg left) — SQLite's INTEGER column
+      -- affinity stores such values as REAL without complaint, which is the
+      -- intentional, documented behaviour here (see domain.js quantity rules).
+      stock_qty INTEGER,
+      image_emoji TEXT,
+      requires_prescription INTEGER NOT NULL DEFAULT 0,
+      age_restricted INTEGER NOT NULL DEFAULT 0,
+      brand TEXT,
       available INTEGER NOT NULL DEFAULT 1
+    );
+    -- Option groups (size / colour / storage...) for products that need them
+    -- (restaurants, phones). An order snapshots the chosen choices so price
+    -- history survives later edits to the option catalogue.
+    CREATE TABLE IF NOT EXISTS product_options (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      min_choices INTEGER NOT NULL DEFAULT 1,
+      max_choices INTEGER NOT NULL DEFAULT 1
+    );
+    CREATE TABLE IF NOT EXISTS product_option_choices (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      option_id INTEGER NOT NULL REFERENCES product_options(id) ON DELETE CASCADE,
+      label TEXT NOT NULL,
+      price_delta_cents INTEGER NOT NULL DEFAULT 0
     );
     CREATE TABLE IF NOT EXISTS addresses (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -50,7 +95,7 @@ export function openDb(path = process.env.DB_PATH || ':memory:') {
     CREATE TABLE IF NOT EXISTS orders (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       customer_id INTEGER NOT NULL REFERENCES users(id),
-      restaurant_id INTEGER NOT NULL REFERENCES restaurants(id),
+      store_id INTEGER NOT NULL REFERENCES stores(id),
       courier_id INTEGER REFERENCES users(id),
       status TEXT NOT NULL,
       payment_method TEXT NOT NULL,
@@ -62,16 +107,32 @@ export function openDb(path = process.env.DB_PATH || ':memory:') {
       dest_lat REAL NOT NULL,
       dest_lng REAL NOT NULL,
       notes TEXT,
+      allow_substitution INTEGER NOT NULL DEFAULT 0,
+      substitution_notes TEXT,
+      -- 4-digit code the customer reads aloud to the courier at handoff.
+      -- NULL for categories that don't require it. Never shown to the
+      -- courier/merchant/admin via the API, only to the customer.
+      delivery_code TEXT,
+      bad_delivery_code_attempts INTEGER NOT NULL DEFAULT 0,
+      delivery_code_locked INTEGER NOT NULL DEFAULT 0,
+      failure_reason TEXT,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
     CREATE TABLE IF NOT EXISTS order_items (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
-      menu_item_id INTEGER NOT NULL,
+      product_id INTEGER NOT NULL,
       name TEXT NOT NULL,
+      unit TEXT NOT NULL DEFAULT 'piece',
       unit_price_cents INTEGER NOT NULL,
-      quantity INTEGER NOT NULL CHECK (quantity > 0)
+      -- REAL (not INTEGER) because kg/l items order in 0.5 steps; piece/g/ml
+      -- items are always whole numbers, enforced in domain.js/app.js, not by
+      -- a DB-level CHECK, since the valid step depends on the product's unit.
+      quantity REAL NOT NULL CHECK (quantity > 0),
+      -- JSON array of chosen option choices as they existed at order time:
+      -- [{option_id,option_name,choice_id,label,price_delta_cents}]
+      options_snapshot TEXT
     );
     CREATE TABLE IF NOT EXISTS order_events (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -98,6 +159,33 @@ export function openDb(path = process.env.DB_PATH || ':memory:') {
     );
     CREATE INDEX IF NOT EXISTS idx_orders_customer ON orders(customer_id);
     CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);
+    CREATE INDEX IF NOT EXISTS idx_products_store ON products(store_id);
+    CREATE INDEX IF NOT EXISTS idx_stores_mall ON stores(mall_id);
   `);
+  seedCategories(db);
   return db;
+}
+
+// Category reference data is fixed by the spec (stable slugs other tables and
+// API clients depend on), so it is seeded unconditionally here rather than in
+// seed.js, which only seeds demo stores/products/users.
+function seedCategories(db) {
+  if (db.prepare('SELECT COUNT(*) AS n FROM store_categories').get().n > 0) return;
+  const C = db.prepare(`INSERT INTO store_categories
+    (slug,name_ar,name_en,icon,age_restricted,cod_limit_cents,requires_delivery_code,allows_substitution,default_prep_minutes)
+    VALUES (?,?,?,?,?,?,?,?,?)`);
+  const rows = [
+    ['restaurant', 'مطعم', 'Restaurant', '🍽️', 0, null, 0, 0, 20],
+    ['grocery', 'بقالة', 'Grocery', '🛒', 0, null, 0, 1, 15],
+    ['pharmacy', 'صيدلية', 'Pharmacy', '💊', 0, null, 1, 0, 10],
+    ['mall', 'مول', 'Mall', '🏬', 0, null, 0, 0, 0],
+    ['electronics', 'إلكترونيات', 'Electronics', '💻', 0, 150000, 1, 0, 15],
+    ['mobile_shop', 'محلات خلويات', 'Mobile Shop', '📱', 0, 150000, 1, 0, 10],
+    ['bakery', 'مخبز', 'Bakery', '🥖', 0, null, 0, 0, 10],
+    ['butcher', 'لحام', 'Butcher', '🥩', 0, null, 0, 1, 15],
+    ['greengrocer', 'خضار وفواكه', 'Greengrocer', '🥬', 0, null, 0, 1, 10],
+    ['flowers_gifts', 'ورود وهدايا', 'Flowers & Gifts', '💐', 0, null, 0, 0, 20],
+    ['other', 'أخرى', 'Other', '🏪', 0, null, 0, 0, 15],
+  ];
+  for (const r of rows) C.run(...r);
 }

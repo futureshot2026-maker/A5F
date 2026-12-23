@@ -88,3 +88,39 @@ hard-deleted, for the reasons explained in the privacy policy.
   all required, matching the spec and JWA-39/40's scope, not the
   Spain-template code that was still in the repo when this draft was
   written (which did not collect phone at registration).
+
+---
+
+## v2 — the multi-category marketplace (JWA-45)
+
+**Built and shipped as of 2026-12-23** (same status as
+`apple-app-privacy.md`'s v2 section — re-verify against the real code
+before answering Play Console's form, but this is no longer a speculative
+"if it ships" list; `SPEC_MULTISTORE.md`'s model is implemented and
+tested, see `QA_REPORT_V2.md`). Additions that apply now that v2 has
+shipped:
+- **Merchant/business data**: same question as the Apple doc above —
+  confirmed still true as of the shipped code: merchant/store business
+  data (name, category, phone, address, opening hours) exists in the
+  `stores` table, but licensing/registration documents are collected
+  *outside* the app (`POST /admin/merchants` is admin-created, no in-app
+  onboarding-document upload) per
+  `store/compliance/merchant-onboarding-requirements-en.md`, so no new
+  declaration is needed for those documents. Re-confirm if an in-app
+  onboarding-document upload is ever added later.
+- **Age-confirmation data**: the per-order `confirm_age` checkbox
+  (implemented in `server/src/app.js`) is an attestation, not a stored
+  age/DOB value — likely doesn't change
+  this form's "Personal info" answers, but re-check Google's current Data
+  Safety field list before assuming that.
+- **Prescription/pharmacy purchase history**: flag the same open question
+  as the Apple doc — whether a record of which OTC pharmacy items a
+  customer bought needs to be called out specifically (Google's form has
+  categories like "Health and fitness" with its own sub-definitions that
+  may or may not cover retail purchase history of health-adjacent goods).
+  Resolve with Google's current form before answering either way.
+- **Financial info**: unchanged — still cash on delivery only, no card
+  data. Re-confirm before reusing the v1 answer.
+- Alcohol/tobacco: no declaration needed unless
+  `store/compliance/licensing-checklist-en.md` §6 is resolved to "yes" —
+  not assumed here.

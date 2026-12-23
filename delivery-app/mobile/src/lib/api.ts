@@ -4,19 +4,71 @@ import { Platform } from 'react-native';
 export const API_URL = process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:3000';
 const TOKEN_KEY = 'elak_token';
 
-export type Role = 'customer' | 'courier' | 'restaurant' | 'admin';
-export type User = { id: number; email: string; name: string; phone: string | null; role: Role; restaurant_id: number | null };
+// 'merchant' is the v2 (SPEC_MULTISTORE.md) name for the former 'restaurant' role;
+// kept alongside it until the server-side rename lands (no server endpoint uses
+// 'merchant' yet) so this stays additive for agents working on the v1 shape in parallel.
+export type Role = 'customer' | 'courier' | 'restaurant' | 'merchant' | 'admin';
+// store_id is the v2 name for restaurant_id (the single store/restaurant a merchant manages).
+export type User = { id: number; email: string; name: string; phone: string | null; role: Role; restaurant_id: number | null; store_id?: number | null };
+// v1 names kept for any screen still reading them during the parallel server
+// rename (see Role/User above); the customer app (JWA-47) below is fully on
+// the SPEC_MULTISTORE.md v2 shape: restaurants -> stores, menu_items -> products.
 export type Restaurant = { id: number; name: string; cuisine: string; description: string | null; address: string; lat: number; lng: number; min_order_cents: number; prep_minutes: number; is_open: number; distance_km?: number; eta_minutes?: number; deliverable?: boolean };
 export type MenuItem = { id: number; restaurant_id: number; category: string; name: string; description: string | null; price_cents: number; available: number };
-export type OrderItem = { menu_item_id: number; name: string; unit_price_cents: number; quantity: number };
+
+export type Category = {
+  slug: string; name_ar: string; name_en: string; icon: string;
+  age_restricted: 0 | 1; cod_limit_cents: number | null;
+  requires_delivery_code: 0 | 1; allows_substitution: 0 | 1; default_prep_minutes: number;
+};
+// Store.category is the store_categories slug FK; Product.category is a free-text
+// in-store grouping label (old menu_items.category, e.g. "Mains"/"Dairy"/"Aisle 3").
+export type Store = {
+  id: number; name: string; category: string; mall_id: number | null;
+  description: string | null; city_id: string; address: string; lat: number; lng: number; phone: string | null;
+  min_order_cents: number; prep_minutes: number; is_open: number; opening_hours: Record<string, [string, string]> | null;
+  distance_km?: number; eta_minutes?: number; deliverable?: boolean;
+};
+export type ProductOptionChoice = { id: number; label: string; price_delta_cents: number };
+export type ProductOptionGroup = { id: number; name: string; min_choices: number; max_choices: number; choices: ProductOptionChoice[] };
+export type ProductUnit = 'piece' | 'kg' | 'g' | 'l' | 'ml';
+export type Product = {
+  id: number; store_id: number; category: string; sku: string | null; name: string; brand: string | null;
+  description: string | null; price_cents: number; unit: ProductUnit; stock_qty: number | null;
+  image_emoji: string | null; requires_prescription: 0 | 1; age_restricted: 0 | 1; available: number;
+  options?: ProductOptionGroup[];
+};
+// API.md: GET /stores/:id embeds the store's category metadata directly as
+// `category_info`, so screens don't need a second /categories round trip (or
+// risk a race where the categories list hasn't loaded yet) just to know
+// things like allows_substitution/cod_limit_cents/requires_delivery_code.
+export type StoreDetail = { store: Store & { category_info: Category }; products: Product[]; children?: Store[] };
+export type SearchResult = { stores: Store[]; products: (Product & { store_name: string })[] };
+export type OrderItemOption = { choice_id: number; label: string; price_delta_cents: number };
+// server/src/app.js orderView returns the chosen-options snapshot under the key
+// `options_snapshot` (each entry also carries option_id/option_name, unused here) —
+// API.md documents this field as `options`, which the live server does not match.
+export type OrderItem = { product_id: number; name: string; unit_price_cents: number; quantity: number; unit: ProductUnit; options_snapshot?: OrderItemOption[] };
 export type Order = {
   id: number; status: string; payment_method: string; payment_status: string;
   subtotal_cents: number; delivery_fee_cents: number; total_cents: number;
   dest_line: string; dest_lat: number; dest_lng: number; created_at: string;
   items: OrderItem[]; events: { status: string; created_at: string }[];
-  restaurant: { id: number; name: string; address: string; lat: number; lng: number };
+  // category is the store_categories slug (server/src/app.js orderView selects it on `store`);
+  // use it with getCategories() to check requires_delivery_code before showing delivery-code UI
+  // — the order object itself has no requires_delivery_code field.
+  store: { id: number; name: string; address: string; lat: number; lng: number; category: string };
   courier: { name: string; phone: string | null; location: { lat: number; lng: number; updated_at: string } | null } | null;
+  delivery_code: string | null; allow_substitution: 0 | 1; substitution_notes: string | null;
 };
+
+let categoriesCache: Category[] | null = null;
+let categoriesPromise: Promise<Category[]> | null = null;
+export async function getCategories(): Promise<Category[]> {
+  if (categoriesCache) return categoriesCache;
+  if (!categoriesPromise) categoriesPromise = api<{ categories: Category[] }>('GET', '/categories').then((d) => (categoriesCache = d.categories));
+  return categoriesPromise;
+}
 
 let memoryToken: string | null = null;
 // SecureStore has no web implementation, so web (dev/preview only) falls back to localStorage.
@@ -40,7 +92,7 @@ export async function api<T>(method: string, path: string, body?: unknown): Prom
   try {
     res = await fetch(API_URL + path, {
       method,
-      headers: { 'Content-Type': 'application/json', ...(memoryToken ? { Authorization: `Bearer ${memoryToken}` } : {}) },
+      headers: { ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...(memoryToken ? { Authorization: `Bearer ${memoryToken}` } : {}) },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {

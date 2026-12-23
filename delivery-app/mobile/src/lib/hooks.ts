@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import * as Location from 'expo-location';
-import { ApiError, api } from './api';
+import { ApiError, api, Category, getCategories } from './api';
 
 // Ramallah/Al-Bireh centre (see server/src/palestine.js CITIES), used only
 // when the user denies location permission.
@@ -38,4 +38,14 @@ export function useApi<T>(path: string | null, intervalMs = 0) {
     return () => { alive.current = false; if (id) clearInterval(id); };
   }, [load, intervalMs]);
   return { data, error, loading, reload: load };
+}
+
+// store_categories is small, static, seeded data — fetched once and cached (see
+// getCategories() in api.ts) so every screen that needs category metadata
+// (icon/name/age_restricted/cod_limit_cents/allows_substitution) can call this
+// without re-fetching on every mount.
+export function useCategories() {
+  const [categories, setCategories] = useState<Category[] | null>(null);
+  useEffect(() => { let alive = true; getCategories().then((c) => { if (alive) setCategories(c); }).catch(() => {}); return () => { alive = false; }; }, []);
+  return categories;
 }

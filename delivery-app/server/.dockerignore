@@ -1,0 +1,9 @@
+node_modules
+*.sqlite
+*.sqlite-*
+.env
+test
+DEPLOY.md
+Dockerfile
+docker-compose.yml
+fly.toml

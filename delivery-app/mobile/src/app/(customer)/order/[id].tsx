@@ -15,7 +15,7 @@ export default function Tracking() {
   const navigation = useNavigation();
   const [err, setErr] = useState<string | null>(null);
   const o = data?.order;
-  useEffect(() => { navigation.setOptions({ title: o ? `${o.restaurant.name} · #${o.id}` : t('tracking') }); }, [navigation, o, t]);
+  useEffect(() => { navigation.setOptions({ title: o ? `${o.store.name} · #${o.id}` : t('tracking') }); }, [navigation, o, t]);
   if (!o) return null;
   const idx = FLOW.indexOf(o.status);
   const cancel = async () => {
@@ -23,8 +23,15 @@ export default function Tracking() {
   };
   return (
     <ScrollView style={{ backgroundColor: colors.bg }} contentContainerStyle={{ padding: 16 }}>
-      <Text style={{ fontSize: 22, fontWeight: '800' }}>{o.restaurant.name} · #{o.id}</Text>
+      <Text style={{ fontSize: 22, fontWeight: '800' }}>{o.store.name} · #{o.id}</Text>
       <Text style={{ fontSize: 18, color: colors.gold, fontWeight: '800', marginVertical: 8 }}>{t('s_' + o.status)}</Text>
+      {o.delivery_code ? (
+        <Card style={{ borderColor: colors.gold, alignItems: 'center' }}>
+          <Muted>{t('deliveryCode')}</Muted>
+          <Text style={{ fontSize: 32, fontWeight: '800', letterSpacing: 8, color: colors.ink, marginVertical: 4 }}>{o.delivery_code}</Text>
+          <Muted>{t('deliveryCodeHint')}</Muted>
+        </Card>
+      ) : null}
       <Card>
         {FLOW.map((s, i) => (
           <Row key={s} style={{ marginVertical: 3, justifyContent: 'flex-start', gap: 8 }}>
@@ -35,7 +42,15 @@ export default function Tracking() {
       </Card>
       {o.courier && <Card><Text style={{ fontWeight: '700' }}>{t('courier')}: {o.courier.name}</Text>{o.courier.location && <Muted>{o.courier.location.lat.toFixed(4)}, {o.courier.location.lng.toFixed(4)}</Muted>}</Card>}
       <Card>
-        {o.items.map((i) => <Row key={i.menu_item_id}><Text>{i.quantity} × {i.name}</Text><Text>{money(i.unit_price_cents * i.quantity)}</Text></Row>)}
+        {o.items.map((i) => (
+          <View key={i.product_id}>
+            <Row>
+              <Text>{i.quantity} × {i.name}</Text>
+              <Text>{money(i.unit_price_cents * i.quantity)}</Text>
+            </Row>
+            {i.options_snapshot?.map((opt) => <Muted key={opt.choice_id}>{opt.label}</Muted>)}
+          </View>
+        ))}
         <Muted>{t('delivery')}: {money(o.delivery_fee_cents)}</Muted>
         <Text style={{ fontWeight: '800', marginTop: 6 }}>{t('total')}: {money(o.total_cents)}</Text>
       </Card>

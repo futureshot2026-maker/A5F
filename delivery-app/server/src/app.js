@@ -5,12 +5,26 @@ import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { openDb } from './db.js';
-import { canTransition, haversineKm, MAX_DELIVERY_KM, computeTotals, etaMinutes } from './domain.js';
+import { canTransition, haversineKm, MAX_DELIVERY_KM, computeTotals, etaMinutes, isValidQuantity, generateDeliveryCode, MAX_DELIVERY_CODE_ATTEMPTS } from './domain.js';
 import { charge } from './payments.js';
 import { CITIES, isInPalestine, isPalestinianPhone } from './palestine.js';
 
 const phoneSchema = z.string().trim().transform((s) => s.replace(/[\s-]/g, '')).refine(isPalestinianPhone, {
   message: 'phone must be a Palestinian mobile number, e.g. +970599123456 or +972599123456',
+});
+const UNIT_ENUM = z.enum(['piece', 'kg', 'g', 'l', 'ml']);
+const productCreateSchema = z.object({
+  category: z.string().min(1).max(40),
+  name: z.string().min(1).max(120),
+  description: z.string().max(500).optional(),
+  price_cents: z.number().int().min(0).max(100000000),
+  sku: z.string().max(60).optional(),
+  unit: UNIT_ENUM.default('piece'),
+  stock_qty: z.number().int().min(0).optional(),
+  image_emoji: z.string().max(8).optional(),
+  requires_prescription: z.boolean().optional(),
+  age_restricted: z.boolean().optional(),
+  brand: z.string().max(60).optional(),
 });
 
 export function buildApp({ db = openDb(), jwtSecret = process.env.JWT_SECRET } = {}) {
@@ -24,7 +38,7 @@ export function buildApp({ db = openDb(), jwtSecret = process.env.JWT_SECRET } =
 
   const sign = (u) => jwt.sign({ sub: u.id, role: u.role }, jwtSecret, { expiresIn: '7d' });
   // is_deleted=0 so a token issued before account deletion stops working immediately
-  const getUser = (id) => db.prepare('SELECT id,email,name,phone,role,restaurant_id FROM users WHERE id=? AND is_deleted=0').get(id);
+  const getUser = (id) => db.prepare('SELECT id,email,name,phone,role,store_id FROM users WHERE id=? AND is_deleted=0').get(id);
 
   app.decorateRequest('user', null);
   app.addHook('preHandler', async (req) => {
@@ -52,7 +66,7 @@ export function buildApp({ db = openDb(), jwtSecret = process.env.JWT_SECRET } =
     name: z.string().min(1).max(80),
     // required for both roles allowed here: customers and couriers must be reachable by phone
     phone: phoneSchema,
-    role: z.enum(['customer', 'courier']).default('customer'), // restaurant/admin are created by admins only
+    role: z.enum(['customer', 'courier']).default('customer'), // merchant/admin are created by admins only
   });
   app.post('/auth/register', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req, reply) => {
     const b = registerSchema.parse(req.body);
@@ -82,7 +96,7 @@ export function buildApp({ db = openDb(), jwtSecret = process.env.JWT_SECRET } =
     const id = req.user.id;
     db.exec('BEGIN');
     try {
-      db.prepare(`UPDATE users SET email=?, name=?, phone=NULL, password_hash=?, restaurant_id=NULL, is_deleted=1, deleted_at=datetime('now') WHERE id=?`)
+      db.prepare(`UPDATE users SET email=?, name=?, phone=NULL, password_hash=?, store_id=NULL, is_deleted=1, deleted_at=datetime('now') WHERE id=?`)
         .run(`deleted-${id}@deleted.elak.local`, 'مستخدم محذوف', bcrypt.hashSync(`deleted-${id}-${Date.now()}`, 10), id);
       if (req.user.role === 'customer') {
         // de-identify the delivery details of this customer's past orders; round
@@ -99,6 +113,9 @@ export function buildApp({ db = openDb(), jwtSecret = process.env.JWT_SECRET } =
 
   // ---------- cities (static reference data for clients: pickers, seeding) ----------
   app.get('/cities', async () => ({ cities: CITIES }));
+
+  // ---------- categories (static reference data: slug, names, icon, business rules) ----------
+  app.get('/categories', async () => ({ categories: db.prepare('SELECT * FROM store_categories ORDER BY slug').all() }));
 
   // ---------- reports (abuse / support, store requirement) ----------
   const reportSchema = z.object({
@@ -121,48 +138,125 @@ export function buildApp({ db = openDb(), jwtSecret = process.env.JWT_SECRET } =
     return reply.code(201).send({ report: db.prepare('SELECT * FROM reports WHERE id=?').get(Number(r.lastInsertRowid)) });
   });
 
-  // ---------- restaurants (public) ----------
-  app.get('/restaurants', async (req) => {
-    const q = z.object({ lat: z.coerce.number().optional(), lng: z.coerce.number().optional(), cuisine: z.string().optional(), city: z.string().optional(), search: z.string().max(50).optional() }).parse(req.query);
-    let rows = db.prepare('SELECT * FROM restaurants').all();
-    if (q.city) rows = rows.filter((r) => r.city_id === q.city);
-    if (q.cuisine) rows = rows.filter((r) => r.cuisine.toLowerCase() === q.cuisine.toLowerCase());
-    if (q.search) rows = rows.filter((r) => (r.name + ' ' + r.cuisine).toLowerCase().includes(q.search.toLowerCase()));
-    rows = rows.map((r) => {
-      if (q.lat == null || q.lng == null) return r;
-      const km = haversineKm(q.lat, q.lng, r.lat, r.lng);
-      return { ...r, distance_km: Math.round(km * 10) / 10, eta_minutes: etaMinutes(r.prep_minutes, km), deliverable: km <= MAX_DELIVERY_KM };
+  // ---------- stores (public) ----------
+  const withOptions = (p) => ({
+    ...p,
+    options: db.prepare('SELECT * FROM product_options WHERE product_id=?').all(p.id)
+      .map((o) => ({ ...o, choices: db.prepare('SELECT * FROM product_option_choices WHERE option_id=?').all(o.id) })),
+  });
+  app.get('/stores', async (req) => {
+    const q = z.object({
+      lat: z.coerce.number().optional(), lng: z.coerce.number().optional(),
+      category: z.string().optional(), search: z.string().max(50).optional(), mall_id: z.coerce.number().int().optional(),
+    }).parse(req.query);
+    let rows = db.prepare('SELECT * FROM stores').all();
+    // child-of-a-mall stores are hidden from the general listing unless
+    // explicitly requested via mall_id (that's how the mall screen lists them)
+    rows = q.mall_id != null ? rows.filter((s) => s.mall_id === q.mall_id) : rows.filter((s) => s.mall_id == null);
+    if (q.category) rows = rows.filter((s) => s.category === q.category);
+    if (q.search) rows = rows.filter((s) => s.name.toLowerCase().includes(q.search.toLowerCase()));
+    rows = rows.map((s) => {
+      if (q.lat == null || q.lng == null) return s;
+      const km = haversineKm(q.lat, q.lng, s.lat, s.lng);
+      return { ...s, distance_km: Math.round(km * 10) / 10, eta_minutes: etaMinutes(s.prep_minutes, km), deliverable: s.category !== 'mall' && km <= MAX_DELIVERY_KM };
     });
     if (q.lat != null) rows.sort((a, b) => a.distance_km - b.distance_km);
-    return { restaurants: rows };
+    return { stores: rows };
   });
-  app.get('/restaurants/:id', async (req, reply) => {
+  app.get('/stores/:id', async (req, reply) => {
     const id = z.coerce.number().int().parse(req.params.id);
-    const r = db.prepare('SELECT * FROM restaurants WHERE id=?').get(id);
-    if (!r) return reply.code(404).send({ error: 'not_found' });
-    const menu = db.prepare('SELECT * FROM menu_items WHERE restaurant_id=? ORDER BY category,id').all(id);
-    return { restaurant: r, menu };
+    const s = db.prepare('SELECT * FROM stores WHERE id=?').get(id);
+    if (!s) return reply.code(404).send({ error: 'not_found' });
+    const products = db.prepare('SELECT * FROM products WHERE store_id=? ORDER BY category,id').all(id).map(withOptions);
+    const children = s.category === 'mall' ? db.prepare('SELECT * FROM stores WHERE mall_id=?').all(id) : [];
+    const category_info = db.prepare('SELECT * FROM store_categories WHERE slug=?').get(s.category);
+    return { store: { ...s, category_info }, products, children };
+  });
+  app.get('/search', async (req) => {
+    const q = z.object({ q: z.string().min(1).max(60), lat: z.coerce.number().optional(), lng: z.coerce.number().optional() }).parse(req.query);
+    const term = `%${q.q.toLowerCase()}%`;
+    let stores = db.prepare('SELECT * FROM stores WHERE mall_id IS NULL AND lower(name) LIKE ?').all(term);
+    const products = db.prepare(`SELECT p.id,p.store_id,p.category,p.name,p.price_cents,p.unit,p.image_emoji,p.brand,p.available,s.name AS store_name
+      FROM products p JOIN stores s ON s.id = p.store_id WHERE lower(p.name) LIKE ? OR lower(COALESCE(p.brand,'')) LIKE ?`).all(term, term);
+    if (q.lat != null && q.lng != null) {
+      stores = stores.map((s) => ({ ...s, distance_km: Math.round(haversineKm(q.lat, q.lng, s.lat, s.lng) * 10) / 10 }));
+      stores.sort((a, b) => a.distance_km - b.distance_km);
+    }
+    return { stores, products };
   });
 
-  // ---------- restaurant owner: menu & availability ----------
-  const ownsRestaurant = (req, id) => req.user.role === 'admin' || req.user.restaurant_id === id;
-  app.patch('/restaurants/:id', { preHandler: auth('restaurant', 'admin') }, async (req, reply) => {
+  // ---------- merchant/admin: store & product management ----------
+  const ownsStore = (req, id) => req.user.role === 'admin' || req.user.store_id === id;
+  app.patch('/stores/:id', { preHandler: auth('merchant', 'admin') }, async (req, reply) => {
     const id = z.coerce.number().int().parse(req.params.id);
-    if (!ownsRestaurant(req, id)) return reply.code(403).send({ error: 'forbidden' });
-    const b = z.object({ is_open: z.boolean().optional(), prep_minutes: z.number().int().min(5).max(120).optional() }).parse(req.body);
-    if (b.is_open !== undefined) db.prepare('UPDATE restaurants SET is_open=? WHERE id=?').run(b.is_open ? 1 : 0, id);
-    if (b.prep_minutes !== undefined) db.prepare('UPDATE restaurants SET prep_minutes=? WHERE id=?').run(b.prep_minutes, id);
-    return { restaurant: db.prepare('SELECT * FROM restaurants WHERE id=?').get(id) };
+    if (!ownsStore(req, id)) return reply.code(403).send({ error: 'forbidden' });
+    const b = z.object({
+      is_open: z.boolean().optional(), prep_minutes: z.number().int().min(0).max(180).optional(),
+      opening_hours: z.string().max(1000).optional(), phone: phoneSchema.optional(),
+    }).parse(req.body);
+    const sets = [], vals = [];
+    for (const [k, v] of Object.entries(b)) { sets.push(`${k}=?`); vals.push(typeof v === 'boolean' ? (v ? 1 : 0) : v); }
+    if (sets.length) { vals.push(id); db.prepare(`UPDATE stores SET ${sets.join(',')} WHERE id=?`).run(...vals); }
+    return { store: db.prepare('SELECT * FROM stores WHERE id=?').get(id) };
   });
-  app.patch('/menu-items/:id', { preHandler: auth('restaurant', 'admin') }, async (req, reply) => {
+  app.post('/stores/:id/products', { preHandler: auth('merchant', 'admin') }, async (req, reply) => {
     const id = z.coerce.number().int().parse(req.params.id);
-    const item = db.prepare('SELECT * FROM menu_items WHERE id=?').get(id);
-    if (!item) return reply.code(404).send({ error: 'not_found' });
-    if (!ownsRestaurant(req, item.restaurant_id)) return reply.code(403).send({ error: 'forbidden' });
-    const b = z.object({ available: z.boolean().optional(), price_cents: z.number().int().min(0).max(100000).optional() }).parse(req.body);
-    if (b.available !== undefined) db.prepare('UPDATE menu_items SET available=? WHERE id=?').run(b.available ? 1 : 0, id);
-    if (b.price_cents !== undefined) db.prepare('UPDATE menu_items SET price_cents=? WHERE id=?').run(b.price_cents, id);
-    return { item: db.prepare('SELECT * FROM menu_items WHERE id=?').get(id) };
+    if (!ownsStore(req, id)) return reply.code(403).send({ error: 'forbidden' });
+    const store = db.prepare('SELECT * FROM stores WHERE id=?').get(id);
+    if (!store) return reply.code(404).send({ error: 'not_found' });
+    if (store.category === 'mall') return reply.code(422).send({ error: 'mall_cannot_have_products' });
+    const b = productCreateSchema.parse(req.body);
+    const r = db.prepare(`INSERT INTO products (store_id,category,name,description,price_cents,sku,unit,stock_qty,image_emoji,requires_prescription,age_restricted,brand)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(id, b.category, b.name, b.description ?? null, b.price_cents, b.sku ?? null, b.unit, b.stock_qty ?? null, b.image_emoji ?? null, b.requires_prescription ? 1 : 0, b.age_restricted ? 1 : 0, b.brand ?? null);
+    return reply.code(201).send({ product: db.prepare('SELECT * FROM products WHERE id=?').get(Number(r.lastInsertRowid)) });
+  });
+  app.patch('/products/:id', { preHandler: auth('merchant', 'admin') }, async (req, reply) => {
+    const id = z.coerce.number().int().parse(req.params.id);
+    const p = db.prepare('SELECT * FROM products WHERE id=?').get(id);
+    if (!p) return reply.code(404).send({ error: 'not_found' });
+    if (!ownsStore(req, p.store_id)) return reply.code(403).send({ error: 'forbidden' });
+    const b = z.object({
+      name: z.string().min(1).max(120).optional(), description: z.string().max(500).optional(),
+      price_cents: z.number().int().min(0).max(100000000).optional(), stock_qty: z.number().int().min(0).nullable().optional(),
+      available: z.boolean().optional(), unit: UNIT_ENUM.optional(), brand: z.string().max(60).optional(), sku: z.string().max(60).optional(),
+    }).parse(req.body);
+    const sets = [], vals = [];
+    for (const [k, v] of Object.entries(b)) { sets.push(`${k}=?`); vals.push(typeof v === 'boolean' ? (v ? 1 : 0) : v); }
+    if (sets.length) { vals.push(id); db.prepare(`UPDATE products SET ${sets.join(',')} WHERE id=?`).run(...vals); }
+    return { product: db.prepare('SELECT * FROM products WHERE id=?').get(id) };
+  });
+  app.delete('/products/:id', { preHandler: auth('merchant', 'admin') }, async (req, reply) => {
+    const id = z.coerce.number().int().parse(req.params.id);
+    const p = db.prepare('SELECT * FROM products WHERE id=?').get(id);
+    if (!p) return reply.code(404).send({ error: 'not_found' });
+    if (!ownsStore(req, p.store_id)) return reply.code(403).send({ error: 'forbidden' });
+    const referenced = db.prepare('SELECT 1 FROM order_items WHERE product_id=? LIMIT 1').get(id);
+    if (referenced) {
+      db.prepare('UPDATE products SET available=0 WHERE id=?').run(id);
+      return { product: db.prepare('SELECT * FROM products WHERE id=?').get(id), soft_deleted: true };
+    }
+    db.prepare('DELETE FROM products WHERE id=?').run(id);
+    return { ok: true };
+  });
+  app.post('/merchant/products/bulk', { preHandler: auth('merchant', 'admin') }, async (req, reply) => {
+    const b = z.object({ store_id: z.number().int().optional(), products: z.array(productCreateSchema).min(1).max(500) }).parse(req.body);
+    const storeId = req.user.role === 'admin' ? b.store_id : req.user.store_id;
+    if (!storeId) return reply.code(400).send({ error: 'store_id_required' });
+    if (!ownsStore(req, storeId)) return reply.code(403).send({ error: 'forbidden' });
+    const store = db.prepare('SELECT * FROM stores WHERE id=?').get(storeId);
+    if (!store) return reply.code(404).send({ error: 'not_found' });
+    const insert = db.prepare(`INSERT INTO products (store_id,category,name,description,price_cents,sku,unit,stock_qty,image_emoji,requires_prescription,age_restricted,brand)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`);
+    let created = 0;
+    db.exec('BEGIN');
+    try {
+      for (const p of b.products) {
+        insert.run(storeId, p.category, p.name, p.description ?? null, p.price_cents, p.sku ?? null, p.unit, p.stock_qty ?? null, p.image_emoji ?? null, p.requires_prescription ? 1 : 0, p.age_restricted ? 1 : 0, p.brand ?? null);
+        created += 1;
+      }
+      db.exec('COMMIT');
+    } catch (e) { db.exec('ROLLBACK'); throw e; }
+    return reply.code(201).send({ created });
   });
 
   // ---------- addresses ----------
@@ -175,126 +269,222 @@ export function buildApp({ db = openDb(), jwtSecret = process.env.JWT_SECRET } =
   });
 
   // ---------- orders ----------
-  const orderView = (o) => {
+  const orderView = (o, req) => {
     if (!o) return null;
-    const items = db.prepare('SELECT menu_item_id,name,unit_price_cents,quantity FROM order_items WHERE order_id=?').all(o.id);
+    const items = db.prepare('SELECT product_id,name,unit,unit_price_cents,quantity,options_snapshot FROM order_items WHERE order_id=?').all(o.id)
+      .map((it) => ({ ...it, options_snapshot: it.options_snapshot ? JSON.parse(it.options_snapshot) : [] }));
     const events = db.prepare('SELECT status,created_at FROM order_events WHERE order_id=? ORDER BY id').all(o.id);
-    const rest = db.prepare('SELECT id,name,address,lat,lng FROM restaurants WHERE id=?').get(o.restaurant_id);
+    const store = db.prepare('SELECT id,name,address,lat,lng,category FROM stores WHERE id=?').get(o.store_id);
     let courier = null;
     if (o.courier_id && ['ready', 'picked_up', 'delivered'].includes(o.status)) {
       const u = db.prepare('SELECT name,phone FROM users WHERE id=?').get(o.courier_id);
       const s = db.prepare('SELECT lat,lng,updated_at FROM courier_state WHERE courier_id=?').get(o.courier_id);
       courier = { name: u?.name, phone: u?.phone, location: s?.lat != null ? s : null };
     }
-    return { ...o, items, events, restaurant: rest, courier };
+    const isOwnerCustomer = Boolean(req?.user && req.user.role === 'customer' && req.user.id === o.customer_id);
+    // Merchant/admin need to call the customer about their own order (SPEC_MULTISTORE.md "زر اتصال"
+    // on the merchant orders inbox) — customer_id alone (passed through via ...rest) isn't enough.
+    let customer = null;
+    if (req?.user && ['merchant', 'admin'].includes(req.user.role)) {
+      const cu = db.prepare('SELECT name,phone FROM users WHERE id=?').get(o.customer_id);
+      customer = cu ? { name: cu.name, phone: cu.phone } : null;
+    }
+    const { delivery_code, bad_delivery_code_attempts, delivery_code_locked, ...rest } = o;
+    return { ...rest, delivery_code: isOwnerCustomer ? delivery_code : undefined, delivery_code_locked: Boolean(delivery_code_locked), items, events, store, courier, customer };
   };
   const logEvent = (orderId, status, actorId) => {
     db.prepare("UPDATE orders SET status=?, updated_at=datetime('now') WHERE id=?").run(status, orderId);
     db.prepare('INSERT INTO order_events (order_id,status,actor_id) VALUES (?,?,?)').run(orderId, status, actorId);
   };
 
+  const orderItemSchema = z.object({
+    product_id: z.number().int(),
+    quantity: z.number().positive().max(1000),
+    options: z.array(z.number().int()).max(10).optional(),
+  });
   const placeSchema = z.object({
-    restaurant_id: z.number().int(),
-    items: z.array(z.object({ menu_item_id: z.number().int(), quantity: z.number().int().min(1).max(20) })).min(1).max(50),
+    store_id: z.number().int(),
+    items: z.array(orderItemSchema).min(1).max(50),
     address: z.object({ line: z.string().min(3).max(200), lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) }),
     payment_method: z.enum(['cash', 'card']),
     card_token: z.string().max(100).optional(),
     notes: z.string().max(300).optional(),
+    allow_substitution: z.boolean().optional(),
+    substitution_notes: z.string().max(300).optional(),
+    confirm_age: z.boolean().optional(),
   });
-  app.post('/orders', { preHandler: auth('customer') }, async (req, reply) => {
+  app.post('/orders', { preHandler: auth('customer'), config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async (req, reply) => {
     const b = placeSchema.parse(req.body);
     if (!isInPalestine(b.address.lat, b.address.lng)) return reply.code(422).send({ error: 'address_outside_palestine' });
-    const rest = db.prepare('SELECT * FROM restaurants WHERE id=?').get(b.restaurant_id);
-    if (!rest) return reply.code(404).send({ error: 'restaurant_not_found' });
-    if (!rest.is_open) return reply.code(409).send({ error: 'restaurant_closed' });
-    const km = haversineKm(b.address.lat, b.address.lng, rest.lat, rest.lng);
+    const store = db.prepare('SELECT * FROM stores WHERE id=?').get(b.store_id);
+    if (!store) return reply.code(404).send({ error: 'store_not_found' });
+    if (store.category === 'mall') return reply.code(422).send({ error: 'cannot_order_from_mall' });
+    if (!store.is_open) return reply.code(409).send({ error: 'store_closed' });
+    const cat = db.prepare('SELECT * FROM store_categories WHERE slug=?').get(store.category);
+    const km = haversineKm(b.address.lat, b.address.lng, store.lat, store.lng);
     if (km > MAX_DELIVERY_KM) return reply.code(422).send({ error: 'out_of_delivery_range', max_km: MAX_DELIVERY_KM });
+
     // prices are ALWAYS read from the database, never trusted from the client
-    const merged = new Map();
-    for (const i of b.items) merged.set(i.menu_item_id, (merged.get(i.menu_item_id) ?? 0) + i.quantity);
     const lines = [];
-    for (const [id, quantity] of merged) {
-      const m = db.prepare('SELECT * FROM menu_items WHERE id=? AND restaurant_id=?').get(id, rest.id);
-      if (!m) return reply.code(422).send({ error: 'invalid_item', menu_item_id: id });
-      if (!m.available) return reply.code(409).send({ error: 'item_unavailable', menu_item_id: id });
-      lines.push({ menu_item_id: id, name: m.name, unit_price_cents: m.price_cents, quantity });
+    let anyAgeRestricted = false;
+    for (const i of b.items) {
+      const p = db.prepare('SELECT * FROM products WHERE id=? AND store_id=?').get(i.product_id, store.id);
+      if (!p) return reply.code(422).send({ error: 'invalid_item', product_id: i.product_id });
+      if (!p.available) return reply.code(409).send({ error: 'item_unavailable', product_id: i.product_id });
+      if (p.requires_prescription) return reply.code(422).send({ error: 'prescription_required', product_id: i.product_id });
+      if (!isValidQuantity(p.unit, i.quantity)) return reply.code(422).send({ error: 'invalid_quantity', product_id: i.product_id, unit: p.unit });
+      if (p.stock_qty != null && i.quantity > p.stock_qty) return reply.code(409).send({ error: 'out_of_stock', product_id: i.product_id });
+      if (p.age_restricted) anyAgeRestricted = true;
+
+      const groups = db.prepare('SELECT * FROM product_options WHERE product_id=?').all(p.id);
+      const chosenIds = new Set(i.options ?? []);
+      let priceDelta = 0;
+      const snapshot = [];
+      for (const g of groups) {
+        const choices = db.prepare('SELECT * FROM product_option_choices WHERE option_id=?').all(g.id);
+        const picked = choices.filter((c) => chosenIds.has(c.id));
+        if (picked.length < g.min_choices || picked.length > g.max_choices) {
+          return reply.code(422).send({ error: 'invalid_options', product_id: p.id, option: g.name });
+        }
+        for (const c of picked) {
+          priceDelta += c.price_delta_cents;
+          snapshot.push({ option_id: g.id, option_name: g.name, choice_id: c.id, label: c.label, price_delta_cents: c.price_delta_cents });
+          chosenIds.delete(c.id);
+        }
+      }
+      if (chosenIds.size > 0) return reply.code(422).send({ error: 'invalid_options', product_id: p.id });
+
+      lines.push({ product_id: p.id, name: p.name, unit: p.unit, unit_price_cents: p.price_cents + priceDelta, quantity: i.quantity, options_snapshot: snapshot });
     }
+    if (anyAgeRestricted && !b.confirm_age) return reply.code(422).send({ error: 'age_confirmation_required' });
+
     const totals = computeTotals(lines, km);
-    if (totals.subtotal_cents < rest.min_order_cents) return reply.code(422).send({ error: 'below_minimum_order', min_order_cents: rest.min_order_cents });
+    if (totals.subtotal_cents < store.min_order_cents) return reply.code(422).send({ error: 'below_minimum_order', min_order_cents: store.min_order_cents });
+    if (cat.cod_limit_cents != null && totals.total_cents > cat.cod_limit_cents) {
+      // card is OFF by default, so this is effectively "refused online" for every payment method
+      return reply.code(422).send({ error: 'cod_limit_exceeded', cod_limit_cents: cat.cod_limit_cents, message: 'يرجى زيارة المتجر أو الاتصال به لإتمام طلبيات بهذا الحجم' });
+    }
     const pay = await charge(b.payment_method, totals.total_cents, b.card_token);
     if (!pay.ok) return reply.code(402).send({ error: 'payment_failed', reason: pay.reason });
+
+    const allowSubstitution = b.allow_substitution && cat.allows_substitution ? 1 : 0;
+    const deliveryCode = cat.requires_delivery_code ? generateDeliveryCode() : null;
+
     let orderId;
     db.exec('BEGIN');
     try {
-      const r = db.prepare(`INSERT INTO orders (customer_id,restaurant_id,status,payment_method,payment_status,subtotal_cents,delivery_fee_cents,total_cents,dest_line,dest_lat,dest_lng,notes)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(req.user.id, rest.id, 'placed', b.payment_method, pay.status, totals.subtotal_cents, totals.delivery_fee_cents, totals.total_cents, b.address.line, b.address.lat, b.address.lng, b.notes ?? null);
+      // stock out-of-stock check + decrement happen atomically with the order insert
+      for (const l of lines) {
+        const current = db.prepare('SELECT stock_qty FROM products WHERE id=?').get(l.product_id);
+        if (current.stock_qty != null) {
+          if (l.quantity > current.stock_qty) throw Object.assign(new Error('out_of_stock'), { code: 'out_of_stock', product_id: l.product_id });
+          db.prepare('UPDATE products SET stock_qty = stock_qty - ? WHERE id=?').run(l.quantity, l.product_id);
+        }
+      }
+      const r = db.prepare(`INSERT INTO orders (customer_id,store_id,status,payment_method,payment_status,subtotal_cents,delivery_fee_cents,total_cents,dest_line,dest_lat,dest_lng,notes,allow_substitution,substitution_notes,delivery_code)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(req.user.id, store.id, 'placed', b.payment_method, pay.status, totals.subtotal_cents, totals.delivery_fee_cents, totals.total_cents, b.address.line, b.address.lat, b.address.lng, b.notes ?? null, allowSubstitution, b.substitution_notes ?? null, deliveryCode);
       orderId = Number(r.lastInsertRowid);
-      for (const l of lines) db.prepare('INSERT INTO order_items (order_id,menu_item_id,name,unit_price_cents,quantity) VALUES (?,?,?,?,?)').run(orderId, l.menu_item_id, l.name, l.unit_price_cents, l.quantity);
+      for (const l of lines) db.prepare('INSERT INTO order_items (order_id,product_id,name,unit,unit_price_cents,quantity,options_snapshot) VALUES (?,?,?,?,?,?,?)')
+        .run(orderId, l.product_id, l.name, l.unit, l.unit_price_cents, l.quantity, l.options_snapshot.length ? JSON.stringify(l.options_snapshot) : null);
       db.prepare('INSERT INTO order_events (order_id,status,actor_id) VALUES (?,?,?)').run(orderId, 'placed', req.user.id);
       db.exec('COMMIT');
-    } catch (e) { db.exec('ROLLBACK'); throw e; }
+    } catch (e) {
+      db.exec('ROLLBACK');
+      if (e.code === 'out_of_stock') return reply.code(409).send({ error: 'out_of_stock', product_id: e.product_id });
+      throw e;
+    }
     const o = db.prepare('SELECT * FROM orders WHERE id=?').get(orderId);
-    return reply.code(201).send({ order: orderView(o), eta_minutes: etaMinutes(rest.prep_minutes, km) });
+    return reply.code(201).send({ order: orderView(o, req), eta_minutes: etaMinutes(store.prep_minutes, km) });
   });
 
   const canSee = (u, o) =>
     u.role === 'admin' || (u.role === 'customer' && o.customer_id === u.id) ||
-    (u.role === 'restaurant' && u.restaurant_id === o.restaurant_id) ||
+    (u.role === 'merchant' && u.store_id === o.store_id) ||
     (u.role === 'courier' && o.courier_id === u.id);
 
   app.get('/orders', { preHandler: auth() }, async (req) => {
     const u = req.user; let rows;
     if (u.role === 'customer') rows = db.prepare('SELECT * FROM orders WHERE customer_id=? ORDER BY id DESC').all(u.id);
-    else if (u.role === 'restaurant') rows = db.prepare('SELECT * FROM orders WHERE restaurant_id=? ORDER BY id DESC').all(u.restaurant_id);
+    else if (u.role === 'merchant') rows = db.prepare('SELECT * FROM orders WHERE store_id=? ORDER BY id DESC').all(u.store_id);
     else if (u.role === 'courier') rows = db.prepare('SELECT * FROM orders WHERE courier_id=? ORDER BY id DESC').all(u.id);
     else rows = db.prepare('SELECT * FROM orders ORDER BY id DESC LIMIT 200').all();
-    return { orders: rows.map(orderView) };
+    return { orders: rows.map((o) => orderView(o, req)) };
   });
   app.get('/orders/:id', { preHandler: auth() }, async (req, reply) => {
     const o = db.prepare('SELECT * FROM orders WHERE id=?').get(z.coerce.number().int().parse(req.params.id));
     if (!o || !canSee(req.user, o)) return reply.code(404).send({ error: 'not_found' }); // 404 avoids leaking existence
-    return { order: orderView(o) };
+    return { order: orderView(o, req) };
   });
+  const statusSchema = z.object({ status: z.string(), delivery_code: z.string().max(10).optional(), reason: z.string().max(300).optional() });
   app.post('/orders/:id/status', { preHandler: auth() }, async (req, reply) => {
-    const { status } = z.object({ status: z.string() }).parse(req.body);
+    const b = statusSchema.parse(req.body);
     const o = db.prepare('SELECT * FROM orders WHERE id=?').get(z.coerce.number().int().parse(req.params.id));
     if (!o || !canSee(req.user, o)) return reply.code(404).send({ error: 'not_found' });
-    if (!canTransition(o.status, status, req.user.role)) return reply.code(409).send({ error: 'invalid_transition', from: o.status, to: status });
-    if (status === 'picked_up' && o.courier_id !== req.user.id && req.user.role !== 'admin') return reply.code(403).send({ error: 'not_your_order' });
-    logEvent(o.id, status, req.user.id);
-    if (status === 'delivered' && o.payment_method === 'cash') db.prepare("UPDATE orders SET payment_status='paid' WHERE id=?").run(o.id);
-    return { order: orderView(db.prepare('SELECT * FROM orders WHERE id=?').get(o.id)) };
+    if (!canTransition(o.status, b.status, req.user.role)) return reply.code(409).send({ error: 'invalid_transition', from: o.status, to: b.status });
+    if (b.status === 'picked_up' && o.courier_id !== req.user.id && req.user.role !== 'admin') return reply.code(403).send({ error: 'not_your_order' });
+
+    if (b.status === 'delivered' && req.user.role === 'courier') {
+      const store = db.prepare('SELECT category FROM stores WHERE id=?').get(o.store_id);
+      const cat = db.prepare('SELECT requires_delivery_code FROM store_categories WHERE slug=?').get(store.category);
+      if (cat.requires_delivery_code) {
+        if (o.delivery_code_locked) return reply.code(409).send({ error: 'locked_pending_admin' });
+        if (b.delivery_code !== o.delivery_code) {
+          const attempts = o.bad_delivery_code_attempts + 1;
+          const locked = attempts >= MAX_DELIVERY_CODE_ATTEMPTS ? 1 : 0;
+          db.prepare('UPDATE orders SET bad_delivery_code_attempts=?, delivery_code_locked=? WHERE id=?').run(attempts, locked, o.id);
+          return reply.code(409).send({ error: 'bad_delivery_code', attempts_remaining: Math.max(0, MAX_DELIVERY_CODE_ATTEMPTS - attempts), locked: Boolean(locked) });
+        }
+      }
+    }
+    if (b.status === 'delivery_failed') {
+      if (!b.reason) return reply.code(400).send({ error: 'reason_required' });
+      db.prepare('UPDATE orders SET failure_reason=? WHERE id=?').run(b.reason, o.id);
+    }
+
+    logEvent(o.id, b.status, req.user.id);
+    if (b.status === 'delivered' && o.payment_method === 'cash') db.prepare("UPDATE orders SET payment_status='paid' WHERE id=?").run(o.id);
+    return { order: orderView(db.prepare('SELECT * FROM orders WHERE id=?').get(o.id), req) };
+  });
+
+  // ---------- merchant orders inbox ----------
+  app.get('/merchant/orders', { preHandler: auth('merchant', 'admin') }, async (req) => {
+    const q = z.object({ status: z.string().optional() }).parse(req.query);
+    let rows = req.user.role === 'admin'
+      ? db.prepare('SELECT * FROM orders ORDER BY id DESC LIMIT 200').all()
+      : db.prepare('SELECT * FROM orders WHERE store_id=? ORDER BY id DESC').all(req.user.store_id);
+    if (q.status) rows = rows.filter((o) => o.status === q.status);
+    return { orders: rows.map((o) => orderView(o, req)) };
   });
 
   // ---------- courier ----------
-  app.post('/courier/state', { preHandler: auth('courier') }, async (req) => {
+  app.post('/courier/state', { preHandler: auth('courier'), config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (req) => {
     const b = z.object({ online: z.boolean(), lat: z.number().min(-90).max(90).optional(), lng: z.number().min(-180).max(180).optional() }).parse(req.body);
     db.prepare(`INSERT INTO courier_state (courier_id,online,lat,lng,updated_at) VALUES (?,?,?,?,datetime('now'))
       ON CONFLICT(courier_id) DO UPDATE SET online=excluded.online, lat=COALESCE(excluded.lat,lat), lng=COALESCE(excluded.lng,lng), updated_at=datetime('now')`)
       .run(req.user.id, b.online ? 1 : 0, b.lat ?? null, b.lng ?? null);
     return { ok: true };
   });
-  app.get('/courier/available', { preHandler: auth('courier') }, async (req) => {
+  app.get('/courier/available', { preHandler: auth('courier'), config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (req) => {
     const s = db.prepare('SELECT * FROM courier_state WHERE courier_id=?').get(req.user.id);
     if (!s?.online) return { orders: [] };
-    const rows = db.prepare("SELECT * FROM orders WHERE courier_id IS NULL AND status IN ('accepted','preparing','ready') ORDER BY id").all();
+    const rows = db.prepare("SELECT * FROM orders WHERE courier_id IS NULL AND status IN ('accepted','preparing','ready')").all();
     const out = rows.map((o) => {
-      const r = db.prepare('SELECT name,address,lat,lng FROM restaurants WHERE id=?').get(o.restaurant_id);
-      const toRestaurantKm = s.lat != null ? haversineKm(s.lat, s.lng, r.lat, r.lng) : null;
-      return { id: o.id, status: o.status, restaurant: r, dest_line: o.dest_line, delivery_fee_cents: o.delivery_fee_cents, to_restaurant_km: toRestaurantKm == null ? null : Math.round(toRestaurantKm * 10) / 10 };
-    }).filter((o) => o.to_restaurant_km == null || o.to_restaurant_km <= 10);
+      const store = db.prepare('SELECT name,address,lat,lng FROM stores WHERE id=?').get(o.store_id);
+      const toStoreKm = s.lat != null ? haversineKm(s.lat, s.lng, store.lat, store.lng) : null;
+      return { id: o.id, status: o.status, store, dest_line: o.dest_line, delivery_fee_cents: o.delivery_fee_cents, to_store_km: toStoreKm == null ? null : Math.round(toStoreKm * 10) / 10 };
+    }).filter((o) => o.to_store_km == null || o.to_store_km <= 10);
     return { orders: out };
   });
-  app.post('/courier/orders/:id/claim', { preHandler: auth('courier') }, async (req, reply) => {
+  app.post('/courier/orders/:id/claim', { preHandler: auth('courier'), config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (req, reply) => {
     const id = z.coerce.number().int().parse(req.params.id);
     const s = db.prepare('SELECT online FROM courier_state WHERE courier_id=?').get(req.user.id);
     if (!s?.online) return reply.code(409).send({ error: 'go_online_first' });
     // atomic claim: only one courier can win
     const r = db.prepare("UPDATE orders SET courier_id=?, updated_at=datetime('now') WHERE id=? AND courier_id IS NULL AND status IN ('accepted','preparing','ready')").run(req.user.id, id);
     if (r.changes === 0) return reply.code(409).send({ error: 'already_taken_or_unavailable' });
-    return { order: orderView(db.prepare('SELECT * FROM orders WHERE id=?').get(id)) };
+    return { order: orderView(db.prepare('SELECT * FROM orders WHERE id=?').get(id), req) };
   });
-  app.post('/courier/location', { preHandler: auth('courier') }, async (req) => {
+  app.post('/courier/location', { preHandler: auth('courier'), config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (req) => {
     const b = z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) }).parse(req.body);
     db.prepare(`INSERT INTO courier_state (courier_id,online,lat,lng,updated_at) VALUES (?,1,?,?,datetime('now'))
       ON CONFLICT(courier_id) DO UPDATE SET lat=excluded.lat,lng=excluded.lng,updated_at=datetime('now')`).run(req.user.id, b.lat, b.lng);
@@ -302,10 +492,43 @@ export function buildApp({ db = openDb(), jwtSecret = process.env.JWT_SECRET } =
   });
 
   // ---------- admin ----------
+  const storeCreateSchema = z.object({
+    name: z.string().min(1).max(120), category: z.string(), mall_id: z.number().int().optional(),
+    description: z.string().max(500).optional(), city_id: z.string().max(40).optional(),
+    lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180), address: z.string().min(3).max(200),
+    phone: phoneSchema.optional(), min_order_cents: z.number().int().min(0).optional(), prep_minutes: z.number().int().min(0).max(180).optional(),
+  });
+  app.post('/admin/stores', { preHandler: auth('admin') }, async (req, reply) => {
+    const b = storeCreateSchema.parse(req.body);
+    const cat = db.prepare('SELECT * FROM store_categories WHERE slug=?').get(b.category);
+    if (!cat) return reply.code(422).send({ error: 'unknown_category' });
+    if (b.mall_id != null) {
+      if (b.category === 'mall') return reply.code(422).send({ error: 'mall_cannot_be_nested' });
+      const mallStore = db.prepare('SELECT category FROM stores WHERE id=?').get(b.mall_id);
+      if (!mallStore || mallStore.category !== 'mall') return reply.code(422).send({ error: 'invalid_mall_id' });
+    }
+    if (!isInPalestine(b.lat, b.lng)) return reply.code(422).send({ error: 'address_outside_palestine' });
+    const r = db.prepare(`INSERT INTO stores (name,category,mall_id,description,city_id,lat,lng,address,phone,min_order_cents,prep_minutes)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(b.name, b.category, b.mall_id ?? null, b.description ?? null, b.city_id ?? 'ramallah', b.lat, b.lng, b.address, b.phone ?? null, b.min_order_cents ?? 0, b.prep_minutes ?? cat.default_prep_minutes);
+    return reply.code(201).send({ store: db.prepare('SELECT * FROM stores WHERE id=?').get(Number(r.lastInsertRowid)) });
+  });
+  const merchantCreateSchema = z.object({ email: z.string().email().max(120), password: z.string().min(8).max(100), name: z.string().min(1).max(80), phone: phoneSchema, store_id: z.number().int() });
+  app.post('/admin/merchants', { preHandler: auth('admin') }, async (req, reply) => {
+    const b = merchantCreateSchema.parse(req.body);
+    const store = db.prepare('SELECT id FROM stores WHERE id=?').get(b.store_id);
+    if (!store) return reply.code(422).send({ error: 'store_not_found' });
+    const email = b.email.toLowerCase();
+    if (db.prepare('SELECT 1 FROM users WHERE email=?').get(email)) return reply.code(409).send({ error: 'email_taken' });
+    const r = db.prepare('INSERT INTO users (email,password_hash,name,phone,role,store_id) VALUES (?,?,?,?,?,?)')
+      .run(email, bcrypt.hashSync(b.password, 10), b.name, b.phone, 'merchant', b.store_id);
+    return reply.code(201).send({ user: getUser(Number(r.lastInsertRowid)) });
+  });
   app.get('/admin/stats', { preHandler: auth('admin') }, async () => ({
     orders: db.prepare('SELECT status, COUNT(*) AS n FROM orders GROUP BY status').all(),
     revenue_cents: db.prepare("SELECT COALESCE(SUM(total_cents),0) AS s FROM orders WHERE status='delivered'").get().s,
     users: db.prepare('SELECT role, COUNT(*) AS n FROM users GROUP BY role').all(),
+    by_category: db.prepare(`SELECT s.category AS category, COUNT(o.id) AS orders, COALESCE(SUM(CASE WHEN o.status='delivered' THEN o.total_cents ELSE 0 END),0) AS revenue_cents
+      FROM stores s LEFT JOIN orders o ON o.store_id = s.id GROUP BY s.category`).all(),
   }));
   app.get('/health', async () => ({ ok: true }));
   return app;
