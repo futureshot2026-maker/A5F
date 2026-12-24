@@ -1,5 +1,8 @@
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
+import { demoHandle } from '../demo/engine';
+
+const DEMO = process.env.EXPO_PUBLIC_DEMO === '1';
 
 export const API_URL = process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:3000';
 const TOKEN_KEY = 'elak_token';
@@ -73,9 +76,9 @@ export async function getCategories(): Promise<Category[]> {
 let memoryToken: string | null = null;
 // SecureStore has no web implementation, so web (dev/preview only) falls back to localStorage.
 const store = {
-  get: async (k: string) => (Platform.OS === 'web' ? globalThis.localStorage?.getItem(k) ?? null : SecureStore.getItemAsync(k)),
-  set: async (k: string, v: string) => { if (Platform.OS === 'web') globalThis.localStorage?.setItem(k, v); else await SecureStore.setItemAsync(k, v); },
-  del: async (k: string) => { if (Platform.OS === 'web') globalThis.localStorage?.removeItem(k); else await SecureStore.deleteItemAsync(k); },
+  get: async (k: string) => { try { return Platform.OS === 'web' ? globalThis.localStorage?.getItem(k) ?? null : await SecureStore.getItemAsync(k); } catch { return null; } },
+  set: async (k: string, v: string) => { try { if (Platform.OS === 'web') globalThis.localStorage?.setItem(k, v); else await SecureStore.setItemAsync(k, v); } catch { /* storage unavailable (sandboxed frame) */ } },
+  del: async (k: string) => { try { if (Platform.OS === 'web') globalThis.localStorage?.removeItem(k); else await SecureStore.deleteItemAsync(k); } catch { /* ignore */ } },
 };
 export async function loadToken() { memoryToken = await store.get(TOKEN_KEY); return memoryToken; }
 export async function saveToken(t: string | null) {
@@ -88,6 +91,12 @@ export class ApiError extends Error {
 }
 
 export async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
+  if (DEMO) {
+    await new Promise((r) => setTimeout(r, 120)); // feel like a network call
+    const r = demoHandle(method, path, body, memoryToken);
+    if (r.status >= 400) throw new ApiError(r.status, r.json?.error ?? 'request_failed', r.json);
+    return r.json as T;
+  }
   let res: Response;
   try {
     res = await fetch(API_URL + path, {
