@@ -1,10 +1,17 @@
 # Elak (إلك) v2 API contract — `server/`
 
-**Status: implemented and tested (`server/npm test`, 33/33 green).** This file was originally written before the
-server code (per JWA-46) so Mobile v2 (JWA-47 customer, JWA-48 merchant/courier) could start in parallel; it has
-since been reconciled against the actual, tested implementation — a handful of error-code names and one field
-exposure changed during implementation (see `TEAM_LOG.md` for the JWA-46 completion entry). This revision reflects
-real server behavior, not the original draft.
+**Status: implemented and tested (`server/npm test`, 45/45 green as of 2026-12-25).** This file was originally
+written before the server code (per JWA-46) so Mobile v2 (JWA-47 customer, JWA-48 merchant/courier) could start in
+parallel; it has since been reconciled against the actual, tested implementation — a handful of error-code names and
+one field exposure changed during implementation (see `TEAM_LOG.md` for the JWA-46 completion entry). This revision
+reflects real server behavior, not the original draft.
+
+> **Wave 2 (JWA-67/68) is now reflected below.** Per-line substitution and the `dest_landmark` field (Rewan/JWA-67)
+> and the courier cash ledger (Dany/JWA-68) are implemented in `app.js`/`db.js` and covered by tests — see
+> [Per-line substitution](#per-line-substitution-wave-2), [Landmark](#orders-customer), and
+> [Courier cash ledger](#courier-cash-ledger-wave-2) below. As of this writing JWA-68's board status was still
+> `in_progress` while the code itself was already merged and green; re-verify with
+> `grep -n "courier_cash\|substitution_state\|dest_landmark" server/src/app.js` if anything here looks stale.
 
 Base rules unchanged from v1 (see `SPEC_PALESTINE.md`): JWT bearer auth (`Authorization: Bearer <token>`), all money
 is **integer ILS agorot** (1/100 ₪) in `*_cents` fields, Arabic/English demo data, Palestinian phone format
@@ -119,6 +126,9 @@ quantity is accepted/returned as a JS number (`REAL` column server-side), not mi
   notes?: string;
   allow_substitution?: boolean;   // only meaningful if store's category.allows_substitution
   substitution_notes?: string;
+  dest_landmark?: string;         // optional, max 120 chars — nearest recognizable landmark (mosque,
+                                   // pharmacy, school...), shown to merchant/courier alongside dest_line
+                                   // since official street addressing is often unreliable (Wave 2, JWA-67)
   confirm_age?: boolean;          // required true if any line item is age_restricted
 }
 ```
@@ -167,6 +177,56 @@ independent of later product edits.
 `delivery_failed`) are visible to customer/merchant/admin views. `Order.customer` (`{name, phone} | null`) is
 included only for `merchant`/`admin` viewers (the merchant app's "call customer" button); absent for
 `customer`/`courier` viewers of the same order.
+
+## Per-line substitution (Wave 2)
+
+Only possible when the order's `allow_substitution` is true, which in turn requires the store's
+`category.allows_substitution` to be 1 (`grocery`, `greengrocer`, `butcher`) **and** the customer opted in with
+`allow_substitution: true` at checkout. Two endpoints, merchant proposes then customer decides; stock and totals
+are only ever touched on acceptance, never on proposal.
+
+`POST /orders/:id/items/:itemId/propose-substitution` (auth: merchant — own store only via `ownsStore`, or admin)
+```ts
+{ substitute_product_id: number } // must be a product in the SAME store, never trusted across stores
+```
+- Order not found or not your store → 404 `not_found`. `allow_substitution` false → 422
+  `substitution_not_allowed`. Order status not in `['accepted', 'preparing']` → 409 `invalid_order_status`
+  (`status`) — nothing left to substitute once `ready`/`picked_up`, nothing to substitute before the merchant has
+  started (`accepted`).
+- Item not found on this order → 404 `item_not_found`. Item already `substitution_state === 'accepted'` → 409
+  `already_accepted` (can't re-propose on a line already resolved).
+- `substitute_product_id === item.product_id` → 422 `substitute_same_as_original`.
+- Substitute must exist in the **same store** → else 422 `invalid_substitute_product`. Substitute `available`
+  → else 409 `substitute_unavailable`. Substitute's unit must accept the line's existing quantity (same
+  `isValidQuantity` rule as checkout) → else 422 `invalid_quantity` (`unit`).
+- On success: `order_items.substitution_state = 'proposed'`, `substitute_product_id`, `substitute_name`, and
+  `substitute_price_delta_cents` (= `substitute.price_cents - item.unit_price_cents`, **always computed
+  server-side from the substitute's own current price**, never accepted from the client) are set. Stock is
+  **not** touched yet. Response: `{ order: Order }` with the item's new substitution fields visible.
+
+`POST /orders/:id/items/:itemId/substitution-response` (auth: the customer who placed the order, or admin — 404
+`not_found` for anyone else, including the owning merchant, to avoid leaking order existence)
+```ts
+{ decision: 'accept' | 'reject' }
+```
+- Order/item not found → 404 (`not_found` / `item_not_found`). Item not currently `substitution_state ===
+  'proposed'` → 409 `no_pending_proposal`.
+- `reject`: sets `substitution_state = 'rejected'` and returns the order unchanged otherwise (no stock/total
+  changes — the original line stands).
+- `accept`, inside one atomic transaction:
+  1. Re-checks the substitute's current `stock_qty` and decrements it (409 `out_of_stock` + rollback if it has
+     since run out) — stock is decremented **only on accept**, never at proposal time.
+  2. Restocks the *original* product's `stock_qty` by the line quantity (the original line's stock was
+     decremented at order placement; it's given back now that it's no longer being fulfilled).
+  3. Overwrites the `order_items` row's `product_id`/`name`/`unit`/`unit_price_cents` with the substitute's
+     values, clears `options_snapshot` (the original product's options don't carry over), sets
+     `substitution_state = 'accepted'`.
+  4. Recomputes `orders.subtotal_cents`/`total_cents` from the now-updated line prices across **all** of the
+     order's lines (delivery fee is distance-based and untouched by substitution).
+- Every `Order.items[]` entry always includes `substitution_state` (`'none' | 'proposed' | 'accepted' |
+  'rejected'`), `substitute_product_id`, `substitute_name`, `substitute_price_delta_cents` (the latter three
+  `null` until a proposal exists), visible to every viewer of the order (customer/merchant/courier/admin) — there
+  is no role-based hiding on these fields, unlike `delivery_code`.
 
 ## Delivery code + failed delivery (courier)
 
@@ -219,6 +279,34 @@ transition — unchanged mechanism from v1's state machine, `domain.js` `TRANSIT
   is ignored for merchants; admin **must** include `store_id` (omitted → 400 `store_id_required`). Response:
   `201 { created: number }`.
 
+## Courier cash ledger (Wave 2)
+
+A `courier_cash` row (`order_id` UNIQUE, `amount_cents`, `collected_at`, `remitted_at`, `remitted_by_admin`) is
+created automatically — not via a dedicated endpoint — the moment a **cash** order reaches `delivered` **and**
+already has a `courier_id` (`POST /orders/:id/status`, see above). If an admin force-delivers an order that was
+never claimed by any courier (`courier_id` still `NULL`), no ledger row is created — there is no one to log it
+against. `INSERT OR IGNORE` guards the UNIQUE `order_id` as defense in depth; it isn't otherwise reachable since
+`delivered` is a terminal status with no outgoing transition.
+
+`GET /courier/cash` (auth: courier) → `{ outstanding_cents: number, entries: { id, order_id, amount_cents,
+collected_at }[] }` — the calling courier's own unremitted cash only (`remitted_at IS NULL`), scoped by
+`orders.courier_id`; a courier can never see another courier's balance.
+
+`GET /admin/courier-cash` (auth: admin) → `{ couriers: { courier_id, name, phone, outstanding_cents, entries:
+{ id, order_id, amount_cents, collected_at }[] }[] }` — every courier with at least one unremitted entry, each
+with their full outstanding list, for an admin's cash-collection screen.
+
+`POST /admin/courier-cash/remit` (auth: admin)
+```ts
+{ courier_id: number; order_ids?: number[] } // omit order_ids to remit the courier's ENTIRE outstanding balance
+```
+- `courier_id` must reference an existing `role: 'courier'` user → else 422 `courier_not_found`.
+- If `order_ids` is given, every id must already be one of that courier's own outstanding (`remitted_at IS NULL`)
+  orders → else 422 `not_outstanding_for_courier` (`order_ids`: the unknown ones) and **nothing** is remitted
+  (all-or-nothing on the request, not partial).
+- On success, matching rows get `remitted_at = now()` and `remitted_by_admin = <admin's user id>`. Response:
+  `{ remitted_count: number, remitted_cents: number }` (both `0` if the courier had nothing outstanding).
+
 ## Admin (role `admin`)
 
 - `POST /admin/stores` — create a store or a mall. Body: `Store` shape minus `id`, plus `category` (must be a known
@@ -250,6 +338,11 @@ In addition to the existing `/auth/register`, `/auth/login` (10/min), `/reports`
 `invalid_credentials`, `address_outside_palestine`, `payment_failed`, `go_online_first`,
 `already_taken_or_unavailable`, `invalid_transition`, `not_your_order`, `order_not_found`,
 `contact_email_required_when_anonymous`).
+
+Wave 2 additions: `substitution_not_allowed`, `invalid_order_status`, `item_not_found`, `already_accepted`,
+`substitute_same_as_original`, `invalid_substitute_product`, `substitute_unavailable`, `no_pending_proposal`
+(per-line substitution, see above); `courier_not_found`, `not_outstanding_for_courier` (courier cash ledger,
+see above).
 
 Note: `invalid_item`/`item_unavailable` keep their v1 names even though the underlying table is now `products` (see
 the rename-summary note above) — don't rename them client-side to `invalid_product`/`product_unavailable`, an

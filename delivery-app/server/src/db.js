@@ -163,13 +163,53 @@ export function openDb(path = process.env.DB_PATH || ':memory:') {
       lat REAL, lng REAL,
       updated_at TEXT
     );
+    -- One row per cash order once it's delivered: the courier is now physically
+    -- holding that amount until an admin confirms the handover (remitted_at set).
+    -- Which courier owes it is derived via orders.courier_id (not duplicated here)
+    -- since a delivered order's courier never changes afterwards.
+    CREATE TABLE IF NOT EXISTS courier_cash (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      order_id INTEGER NOT NULL UNIQUE REFERENCES orders(id),
+      amount_cents INTEGER NOT NULL,
+      collected_at TEXT NOT NULL DEFAULT (datetime('now')),
+      remitted_at TEXT,
+      remitted_by_admin INTEGER REFERENCES users(id)
+    );
     CREATE INDEX IF NOT EXISTS idx_orders_customer ON orders(customer_id);
     CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);
     CREATE INDEX IF NOT EXISTS idx_products_store ON products(store_id);
     CREATE INDEX IF NOT EXISTS idx_stores_mall ON stores(mall_id);
+    CREATE INDEX IF NOT EXISTS idx_courier_cash_remitted ON courier_cash(remitted_at);
   `);
   seedCategories(db);
+  migrate(db);
   return db;
+}
+
+// Idempotent column additions for existing (already-deployed) databases:
+// CREATE TABLE IF NOT EXISTS above only covers brand-new databases, so any
+// column added after the first release needs an explicit, re-runnable
+// ALTER TABLE guarded by a PRAGMA table_info check.
+function ensureColumn(db, table, column, columnDdl) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all();
+  if (!cols.some((c) => c.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${columnDdl}`);
+  }
+}
+
+function migrate(db) {
+  // Wave 2 #4: optional nearby-landmark text, stored alongside the existing
+  // free-text address and returned to merchant/courier the same way dest_line is.
+  ensureColumn(db, 'orders', 'dest_landmark', 'dest_landmark TEXT');
+  // Wave 2 #1: per-line substitution proposal/response, replacing the
+  // order-wide allow_substitution flag with a per-item workflow. No DB-level
+  // CHECK/REFERENCES on these ALTER-added columns (SQLite ALTER TABLE ADD
+  // COLUMN support for those is inconsistent across versions); the enum and
+  // product existence are validated in app.js instead, same as order_items.product_id.
+  ensureColumn(db, 'order_items', 'substitution_state', "substitution_state TEXT NOT NULL DEFAULT 'none'");
+  ensureColumn(db, 'order_items', 'substitute_product_id', 'substitute_product_id INTEGER');
+  ensureColumn(db, 'order_items', 'substitute_name', 'substitute_name TEXT');
+  ensureColumn(db, 'order_items', 'substitute_price_delta_cents', 'substitute_price_delta_cents INTEGER');
 }
 
 // Category reference data is fixed by the spec (stable slugs other tables and

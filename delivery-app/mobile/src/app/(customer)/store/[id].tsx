@@ -31,9 +31,9 @@ export default function StoreScreen() {
   if (error) return <Text style={{ padding: 16, color: colors.danger }}>{errText(t, error)}</Text>;
   if (!data) return null;
 
-  // GET /stores/:id is documented (API.md) to embed category_info on the store, but the live
-  // server does not currently send it — fall back to the cached /categories list (keyed by the
-  // store's category slug) so substitution/COD-limit/age logic below still works either way.
+  // GET /stores/:id embeds category_info on the store (app.js). Fall back to the cached
+  // /categories list (keyed by the store's category slug) anyway, so substitution/COD-limit/age
+  // logic below stays correct even if a future server change ever stops sending it.
   const storeCategoryMeta = data.store.category_info ?? categories?.find((c) => c.slug === data.store.category);
   const storeClosed = !data.store.is_open;
 

@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { buildApp } from '../src/app.js';
 import { openDb } from '../src/db.js';
 import { seed, seedDemoUsers } from '../src/seed.js';
@@ -574,4 +576,297 @@ test('courier location is flagged stale on the order view once updated_at is old
   const tracked = await call('GET', `/orders/${id}`, { token: c });
   assert.equal(tracked.body.order.courier.location.stale, true);
   assert.equal(tracked.body.order.courier.location.lat, 31.905); // the last known point is still shown, just marked stale
+});
+
+test('db migration: idempotent ALTER adds dest_landmark/substitution columns to a pre-existing database that predates them', () => {
+  const path = `/tmp/elak-migrate-test-${process.pid}-${Date.now()}.sqlite`;
+  try {
+    // simulate a database created before this wave: orders/order_items exist (with every
+    // pre-existing column real rows would have) but lack the new ones added by this change
+    const raw = new DatabaseSync(path);
+    raw.exec(`
+      CREATE TABLE orders (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER, store_id INTEGER, courier_id INTEGER,
+        status TEXT, payment_method TEXT, payment_status TEXT, subtotal_cents INTEGER, delivery_fee_cents INTEGER,
+        total_cents INTEGER, dest_line TEXT, dest_lat REAL, dest_lng REAL, notes TEXT, allow_substitution INTEGER,
+        substitution_notes TEXT, delivery_code TEXT, bad_delivery_code_attempts INTEGER, delivery_code_locked INTEGER,
+        failure_reason TEXT, created_at TEXT, updated_at TEXT
+      );
+      CREATE TABLE order_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER, product_id INTEGER, name TEXT, unit TEXT,
+        unit_price_cents INTEGER, quantity REAL, options_snapshot TEXT
+      );
+    `);
+    raw.close();
+
+    const db = openDb(path);
+    const orderCols = db.prepare('PRAGMA table_info(orders)').all().map((c) => c.name);
+    const itemCols = db.prepare('PRAGMA table_info(order_items)').all().map((c) => c.name);
+    assert.ok(orderCols.includes('dest_landmark'));
+    for (const c of ['substitution_state', 'substitute_product_id', 'substitute_name', 'substitute_price_delta_cents']) {
+      assert.ok(itemCols.includes(c), `missing ${c}`);
+    }
+    db.close();
+    // re-running the migration against an already-migrated database must not throw (ensureColumn must be idempotent)
+    assert.doesNotThrow(() => openDb(path).close());
+  } finally {
+    for (const suffix of ['', '-wal', '-shm']) fs.rmSync(path + suffix, { force: true });
+  }
+});
+
+test('dest_landmark: optional, stored, and returned in customer/merchant/courier order views', async () => {
+  const ctx = setup(); const { call, login } = ctx;
+  const [c, m, k] = [await login('customer@demo.local'), await login('restaurant1@demo.local'), await login('courier@demo.local')];
+  const placed = await call('POST', '/orders', { token: c, body: restaurantOrder(ctx, { dest_landmark: 'بجانب مسجد عمر، مقابل الصيدلية' }) });
+  assert.equal(placed.status, 201);
+  assert.equal(placed.body.order.dest_landmark, 'بجانب مسجد عمر، مقابل الصيدلية');
+  const id = placed.body.order.id;
+
+  const withoutLandmark = await call('POST', '/orders', { token: c, body: restaurantOrder(ctx) });
+  assert.equal(withoutLandmark.body.order.dest_landmark, null); // optional, absent by default
+
+  for (const s of ['accepted', 'preparing', 'ready']) await call('POST', `/orders/${id}/status`, { token: m, body: { status: s } });
+  const merchantView = await call('GET', `/orders/${id}`, { token: m });
+  assert.equal(merchantView.body.order.dest_landmark, 'بجانب مسجد عمر، مقابل الصيدلية');
+  await call('POST', '/courier/state', { token: k, body: { online: true, lat: 31.9040, lng: 35.2036 } });
+  await call('POST', `/courier/orders/${id}/claim`, { token: k });
+  const courierView = await call('GET', `/orders/${id}`, { token: k });
+  assert.equal(courierView.body.order.dest_landmark, 'بجانب مسجد عمر، مقابل الصيدلية');
+
+  const tooLong = await call('POST', '/orders', { token: c, body: restaurantOrder(ctx, { dest_landmark: 'x'.repeat(121) }) });
+  assert.equal(tooLong.status, 400);
+});
+
+test('per-line substitution: merchant proposes, customer accepts -> totals recomputed atomically, stock moves original->substitute', async () => {
+  const ctx = setup(); const { call, login, store, product, db } = ctx;
+  const t = await login('customer@demo.local');
+  const mt = await login('grocery1@demo.local');
+  const rice = product('بقالة الأمل', 'أرز بسمتي'); // 1200 agorot/kg
+  const sugar = product('بقالة الأمل', 'سكر أبيض'); // 500 agorot/kg
+  const riceBefore = rice.stock_qty, sugarBefore = sugar.stock_qty;
+
+  const order = { store_id: store('بقالة الأمل').id, items: [{ product_id: rice.id, quantity: 2 }], address: near, payment_method: 'cash', allow_substitution: true };
+  const placed = await call('POST', '/orders', { token: t, body: order });
+  assert.equal(placed.body.order.allow_substitution, 1);
+  const id = placed.body.order.id;
+  const itemId = placed.body.order.items[0].id;
+  assert.equal(placed.body.order.items[0].substitution_state, 'none');
+  assert.equal(db.prepare('SELECT stock_qty FROM products WHERE id=?').get(rice.id).stock_qty, riceBefore - 2);
+
+  // before the merchant has even accepted the order, proposing is rejected (nothing to substitute yet)
+  const tooEarly = await call('POST', `/orders/${id}/items/${itemId}/propose-substitution`, { token: mt, body: { substitute_product_id: sugar.id } });
+  assert.equal(tooEarly.status, 409); assert.equal(tooEarly.body.error, 'invalid_order_status');
+
+  await call('POST', `/orders/${id}/status`, { token: mt, body: { status: 'accepted' } });
+  await call('POST', `/orders/${id}/status`, { token: mt, body: { status: 'preparing' } });
+
+  const proposed = await call('POST', `/orders/${id}/items/${itemId}/propose-substitution`, { token: mt, body: { substitute_product_id: sugar.id } });
+  assert.equal(proposed.status, 200);
+  const proposedItem = proposed.body.order.items.find((i) => i.id === itemId);
+  assert.equal(proposedItem.substitution_state, 'proposed');
+  assert.equal(proposedItem.substitute_name, 'سكر أبيض');
+  assert.equal(proposedItem.substitute_price_delta_cents, sugar.price_cents - rice.price_cents); // computed server-side, never trusted from the client
+  // product_id/price are untouched until the customer responds
+  assert.equal(proposedItem.product_id, rice.id);
+
+  const accepted = await call('POST', `/orders/${id}/items/${itemId}/substitution-response`, { token: t, body: { decision: 'accept' } });
+  assert.equal(accepted.status, 200);
+  const acceptedItem = accepted.body.order.items.find((i) => i.id === itemId);
+  assert.equal(acceptedItem.substitution_state, 'accepted');
+  assert.equal(acceptedItem.product_id, sugar.id);
+  assert.equal(acceptedItem.unit_price_cents, sugar.price_cents);
+  assert.equal(accepted.body.order.subtotal_cents, sugar.price_cents * 2);
+  assert.equal(accepted.body.order.total_cents, sugar.price_cents * 2 + accepted.body.order.delivery_fee_cents);
+
+  // stock decremented only on accept: original line's hold is released, substitute's stock is taken instead
+  assert.equal(db.prepare('SELECT stock_qty FROM products WHERE id=?').get(rice.id).stock_qty, riceBefore);
+  assert.equal(db.prepare('SELECT stock_qty FROM products WHERE id=?').get(sugar.id).stock_qty, sugarBefore - 2);
+
+  // an already-accepted line cannot be re-proposed or re-responded to
+  assert.equal((await call('POST', `/orders/${id}/items/${itemId}/propose-substitution`, { token: mt, body: { substitute_product_id: rice.id } })).body.error, 'already_accepted');
+  assert.equal((await call('POST', `/orders/${id}/items/${itemId}/substitution-response`, { token: t, body: { decision: 'accept' } })).body.error, 'no_pending_proposal');
+});
+
+test('per-line substitution: reject leaves totals/stock unchanged; gated by allow_substitution, store ownership, and substitute validity', async () => {
+  const ctx = setup(); const { call, login, store, product, db } = ctx;
+  const t = await login('customer@demo.local');
+  const other = await login('restaurant1@demo.local'); // wrong store's merchant
+  const mt = await login('grocery1@demo.local');
+  const rice = product('بقالة الأمل', 'أرز بسمتي');
+  const sugar = product('بقالة الأمل', 'سكر أبيض');
+  const can = product('بقالة الأمل', 'معلبة حمص'); // piece unit, incompatible with a fractional kg quantity
+
+  // order placed WITHOUT opting into substitution
+  const noOptIn = await call('POST', '/orders', { token: t, body: { store_id: store('بقالة الأمل').id, items: [{ product_id: rice.id, quantity: 1 }], address: near, payment_method: 'cash' } });
+  assert.equal(noOptIn.body.order.allow_substitution, 0);
+  const noOptInItemId = noOptIn.body.order.items[0].id;
+  await call('POST', `/orders/${noOptIn.body.order.id}/status`, { token: mt, body: { status: 'accepted' } });
+  const blocked = await call('POST', `/orders/${noOptIn.body.order.id}/items/${noOptInItemId}/propose-substitution`, { token: mt, body: { substitute_product_id: sugar.id } });
+  assert.equal(blocked.status, 422); assert.equal(blocked.body.error, 'substitution_not_allowed');
+
+  // order placed WITH opt-in, for the reject/ownership/validity cases below
+  const order = { store_id: store('بقالة الأمل').id, items: [{ product_id: rice.id, quantity: 1.5 }], address: near, payment_method: 'cash', allow_substitution: true };
+  const placed = await call('POST', '/orders', { token: t, body: order });
+  const id = placed.body.order.id;
+  const itemId = placed.body.order.items[0].id;
+  await call('POST', `/orders/${id}/status`, { token: mt, body: { status: 'accepted' } });
+  await call('POST', `/orders/${id}/status`, { token: mt, body: { status: 'preparing' } });
+
+  // another merchant cannot propose on a store they don't own
+  assert.equal((await call('POST', `/orders/${id}/items/${itemId}/propose-substitution`, { token: other, body: { substitute_product_id: sugar.id } })).status, 404);
+  // substitute must belong to the same store
+  const foreignProduct = product('فلافل الحارة', 'فلافل سندوتش');
+  const foreign = await call('POST', `/orders/${id}/items/${itemId}/propose-substitution`, { token: mt, body: { substitute_product_id: foreignProduct.id } });
+  assert.equal(foreign.body.error, 'invalid_substitute_product');
+  // substitute's unit must still satisfy the original line's (already-valid) quantity (1.5, piece-only can't take a half unit)
+  const badUnit = await call('POST', `/orders/${id}/items/${itemId}/propose-substitution`, { token: mt, body: { substitute_product_id: can.id } });
+  assert.equal(badUnit.body.error, 'invalid_quantity');
+
+  const proposed = await call('POST', `/orders/${id}/items/${itemId}/propose-substitution`, { token: mt, body: { substitute_product_id: sugar.id } });
+  assert.equal(proposed.status, 200);
+
+  // a different customer (and the merchant) cannot respond to someone else's proposal
+  db.prepare("INSERT INTO users (email,password_hash,name,phone,role) VALUES ('oc@demo.local',(SELECT password_hash FROM users WHERE id=1),'OC','+970599000999','customer')").run();
+  const otherCustomer = await login('oc@demo.local');
+  assert.equal((await call('POST', `/orders/${id}/items/${itemId}/substitution-response`, { token: otherCustomer, body: { decision: 'reject' } })).status, 404);
+
+  const subtotalBeforeResponse = proposed.body.order.subtotal_cents;
+  const riceStockBeforeResponse = db.prepare('SELECT stock_qty FROM products WHERE id=?').get(rice.id).stock_qty;
+  const sugarStockBeforeResponse = db.prepare('SELECT stock_qty FROM products WHERE id=?').get(sugar.id).stock_qty;
+
+  const rejected = await call('POST', `/orders/${id}/items/${itemId}/substitution-response`, { token: t, body: { decision: 'reject' } });
+  assert.equal(rejected.status, 200);
+  const rejectedItem = rejected.body.order.items.find((i) => i.id === itemId);
+  assert.equal(rejectedItem.substitution_state, 'rejected');
+  assert.equal(rejectedItem.product_id, rice.id); // line itself is untouched by a rejection
+  assert.equal(rejected.body.order.subtotal_cents, subtotalBeforeResponse); // totals untouched
+  assert.equal(db.prepare('SELECT stock_qty FROM products WHERE id=?').get(rice.id).stock_qty, riceStockBeforeResponse);
+  assert.equal(db.prepare('SELECT stock_qty FROM products WHERE id=?').get(sugar.id).stock_qty, sugarStockBeforeResponse);
+
+  // the merchant can propose again (e.g. a different substitute) after a rejection
+  const reProposed = await call('POST', `/orders/${id}/items/${itemId}/propose-substitution`, { token: mt, body: { substitute_product_id: sugar.id } });
+  assert.equal(reProposed.status, 200);
+
+  // insufficient substitute stock at accept-time rolls back the whole transaction
+  db.prepare('UPDATE products SET stock_qty=0 WHERE id=?').run(sugar.id);
+  const oos = await call('POST', `/orders/${id}/items/${itemId}/substitution-response`, { token: t, body: { decision: 'accept' } });
+  assert.equal(oos.status, 409); assert.equal(oos.body.error, 'out_of_stock');
+  assert.equal(db.prepare('SELECT substitution_state FROM order_items WHERE id=?').get(itemId).substitution_state, 'proposed'); // unchanged, not accepted
+  assert.equal(db.prepare('SELECT stock_qty FROM products WHERE id=?').get(rice.id).stock_qty, riceStockBeforeResponse); // not touched either
+});
+
+// ---------- courier cash ledger (JWA-68) ----------
+const deliverCashOrder = async (ctx, { customerToken, merchantToken, courierToken }) => {
+  const { call } = ctx;
+  const placed = await call('POST', '/orders', { token: customerToken, body: restaurantOrder(ctx) });
+  const id = placed.body.order.id;
+  for (const s of ['accepted', 'preparing', 'ready']) await call('POST', `/orders/${id}/status`, { token: merchantToken, body: { status: s } });
+  await call('POST', `/courier/orders/${id}/claim`, { token: courierToken });
+  await call('POST', `/orders/${id}/status`, { token: courierToken, body: { status: 'picked_up' } });
+  const delivered = await call('POST', `/orders/${id}/status`, { token: courierToken, body: { status: 'delivered' } });
+  return { id, total_cents: delivered.body.order.total_cents };
+};
+
+test('courier cash ledger: a row is created on delivery of a cash order, scoped to the delivering courier only', async () => {
+  const ctx = setup(); const { call, login, db } = ctx;
+  const [c, m, k] = [await login('customer@demo.local'), await login('restaurant1@demo.local'), await login('courier@demo.local')];
+  await call('POST', '/courier/state', { token: k, body: { online: true, lat: 31.9040, lng: 35.2036 } });
+
+  // a customer cannot read a courier's cash endpoint
+  assert.equal((await call('GET', '/courier/cash', { token: c })).status, 403);
+
+  const before = await call('GET', '/courier/cash', { token: k });
+  assert.deepEqual(before.body, { outstanding_cents: 0, entries: [] });
+
+  const { id, total_cents } = await deliverCashOrder(ctx, { customerToken: c, merchantToken: m, courierToken: k });
+
+  const after = await call('GET', '/courier/cash', { token: k });
+  assert.equal(after.body.outstanding_cents, total_cents);
+  assert.equal(after.body.entries.length, 1);
+  assert.equal(after.body.entries[0].order_id, id);
+  assert.equal(after.body.entries[0].amount_cents, total_cents);
+
+  // a second courier who delivered nothing sees none of the first courier's cash
+  const reg = await call('POST', '/auth/register', { body: { email: 'courier2@demo.local', password: 'password-123', name: 'K2', phone: '+970599777888', role: 'courier' } });
+  assert.equal((await call('GET', '/courier/cash', { token: reg.body.token })).body.outstanding_cents, 0);
+
+  // delivered is terminal (no outgoing transition in domain.js), so the API itself
+  // cannot re-deliver the same order and double-insert the ledger row
+  assert.equal((await call('POST', `/orders/${id}/status`, { token: k, body: { status: 'delivered' } })).status, 409);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM courier_cash WHERE order_id=?').get(id).n, 1);
+});
+
+test('courier cash ledger: never created for a card order, nor when an order is force-delivered by an admin with no courier ever assigned', async () => {
+  const ctx = setup(); const { call, login, db, store } = ctx;
+  const [c, m, k, a] = [await login('customer@demo.local'), await login('restaurant1@demo.local'), await login('courier@demo.local'), await login('admin@demo.local')];
+
+  // card payments are feature-flagged off (CARD_PAYMENTS_ENABLED), so a card order can't be
+  // placed through POST /orders in this test run; synthesize an already-picked-up card order
+  // directly (same technique already used above in this file for otherwise-unreachable state)
+  // to exercise the `o.payment_method === 'cash'` guard on the actual delivery code path.
+  const customerId = db.prepare("SELECT id FROM users WHERE email='customer@demo.local'").get().id;
+  const courierId = db.prepare("SELECT id FROM users WHERE email='courier@demo.local'").get().id;
+  const storeId = store('فلافل الحارة').id;
+  const cardOrderId = Number(db.prepare(`INSERT INTO orders (customer_id,store_id,courier_id,status,payment_method,payment_status,subtotal_cents,delivery_fee_cents,total_cents,dest_line,dest_lat,dest_lng)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(customerId, storeId, courierId, 'picked_up', 'card', 'paid', 1000, 500, 1500, near.line, near.lat, near.lng).lastInsertRowid);
+  assert.equal((await call('POST', `/orders/${cardOrderId}/status`, { token: k, body: { status: 'delivered' } })).status, 200);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM courier_cash WHERE order_id=?').get(cardOrderId).n, 0);
+
+  // a cash order can be force-delivered by an admin without ever being claimed by a courier
+  const placed = await call('POST', '/orders', { token: c, body: restaurantOrder(ctx) });
+  const id = placed.body.order.id;
+  for (const s of ['accepted', 'preparing', 'ready']) await call('POST', `/orders/${id}/status`, { token: m, body: { status: s } });
+  assert.equal(db.prepare('SELECT courier_id FROM orders WHERE id=?').get(id).courier_id, null);
+  assert.equal((await call('POST', `/orders/${id}/status`, { token: a, body: { status: 'picked_up' } })).status, 200);
+  const delivered = await call('POST', `/orders/${id}/status`, { token: a, body: { status: 'delivered' } });
+  assert.equal(delivered.status, 200);
+  assert.equal(delivered.body.order.payment_status, 'paid'); // cash is still marked collected...
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM courier_cash WHERE order_id=?').get(id).n, 0); // ...but there's no courier to log a ledger entry against
+});
+
+test('admin: GET /admin/courier-cash lists unremitted cash grouped per courier; POST .../remit marks it remitted (fully or partially)', async () => {
+  const ctx = setup(); const { call, login, db } = ctx;
+  const [c, m, k, a] = [await login('customer@demo.local'), await login('restaurant1@demo.local'), await login('courier@demo.local'), await login('admin@demo.local')];
+  await call('POST', '/courier/state', { token: k, body: { online: true, lat: 31.9040, lng: 35.2036 } });
+  const courierId = db.prepare("SELECT id FROM users WHERE email='courier@demo.local'").get().id;
+  const adminId = db.prepare("SELECT id FROM users WHERE email='admin@demo.local'").get().id;
+
+  const o1 = await deliverCashOrder(ctx, { customerToken: c, merchantToken: m, courierToken: k });
+  const o2 = await deliverCashOrder(ctx, { customerToken: c, merchantToken: m, courierToken: k });
+
+  // merchant/courier roles are forbidden from the admin endpoints
+  assert.equal((await call('GET', '/admin/courier-cash', { token: k })).status, 403);
+  assert.equal((await call('POST', '/admin/courier-cash/remit', { token: k, body: { courier_id: courierId } })).status, 403);
+
+  const list = await call('GET', '/admin/courier-cash', { token: a });
+  assert.equal(list.status, 200);
+  const entry = list.body.couriers.find((x) => x.courier_id === courierId);
+  assert.equal(entry.outstanding_cents, o1.total_cents + o2.total_cents);
+  assert.equal(entry.entries.length, 2);
+
+  // unknown courier_id in the remit body
+  assert.equal((await call('POST', '/admin/courier-cash/remit', { token: a, body: { courier_id: 999999 } })).status, 422);
+  // an order_id that is not actually outstanding for this courier is rejected, not silently ignored
+  const badIds = await call('POST', '/admin/courier-cash/remit', { token: a, body: { courier_id: courierId, order_ids: [999999] } });
+  assert.equal(badIds.status, 422); assert.equal(badIds.body.error, 'not_outstanding_for_courier');
+
+  // partial remit: only o1
+  const partial = await call('POST', '/admin/courier-cash/remit', { token: a, body: { courier_id: courierId, order_ids: [o1.id] } });
+  assert.equal(partial.status, 200);
+  assert.equal(partial.body.remitted_count, 1);
+  assert.equal(partial.body.remitted_cents, o1.total_cents);
+  assert.equal((await call('GET', '/courier/cash', { token: k })).body.outstanding_cents, o2.total_cents);
+  const row1 = db.prepare('SELECT remitted_at, remitted_by_admin FROM courier_cash WHERE order_id=?').get(o1.id);
+  assert.ok(row1.remitted_at);
+  assert.equal(row1.remitted_by_admin, adminId);
+
+  // remit the rest (no order_ids = entire outstanding balance for that courier)
+  const rest = await call('POST', '/admin/courier-cash/remit', { token: a, body: { courier_id: courierId } });
+  assert.equal(rest.body.remitted_count, 1);
+  assert.equal(rest.body.remitted_cents, o2.total_cents);
+  assert.equal((await call('GET', '/courier/cash', { token: k })).body.outstanding_cents, 0);
+  assert.equal((await call('GET', '/admin/courier-cash', { token: a })).body.couriers.length, 0); // nothing left outstanding for anyone
+
+  // remitting again is a no-op, not an error
+  assert.deepEqual((await call('POST', '/admin/courier-cash/remit', { token: a, body: { courier_id: courierId } })).body, { remitted_count: 0, remitted_cents: 0 });
 });

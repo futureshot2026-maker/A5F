@@ -51,7 +51,7 @@ export function BackButton({ onPress }: { onPress?: () => void }) {
 
 // No photography/stock-image assets (avoids copyright issues): tab and cuisine
 // marks are plain emoji glyphs, tinted by active state instead of swapped icon sets.
-const TAB_GLYPH: Record<string, string> = { restaurants: '🍽️', categories: '🗂️', cart: '🛒', orders: '📦', account: '👤', available: '📋', active: '🛵' };
+const TAB_GLYPH: Record<string, string> = { restaurants: '🍽️', categories: '🗂️', cart: '🛒', orders: '📦', account: '👤', available: '📋', active: '🛵', cashBalance: '💰' };
 export function TabIcon({ name, focused }: { name: string; focused: boolean }) {
   return <Text style={{ fontSize: 20, opacity: focused ? 1 : 0.45 }}>{TAB_GLYPH[name] ?? '•'}</Text>;
 }

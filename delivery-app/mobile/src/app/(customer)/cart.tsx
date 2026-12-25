@@ -15,7 +15,7 @@ const maxFor = (unit: ProductUnit) => (unit === 'piece' ? 20 : unit === 'kg' || 
 export default function Cart() {
   const cart = useCart(); const router = useRouter(); const { loc } = useLocation();
   const { t, isRTL } = useLang();
-  const [line, setLine] = useState(''); const [notes, setNotes] = useState('');
+  const [line, setLine] = useState(''); const [notes, setNotes] = useState(''); const [landmark, setLandmark] = useState('');
   const [confirmAge, setConfirmAge] = useState(false);
   const [err, setErr] = useState<string | null>(null); const [busy, setBusy] = useState(false);
   const [savedAddresses, setSavedAddresses] = useState<SavedAddress[]>([]);
@@ -54,6 +54,7 @@ export default function Cart() {
         store_id: cart.storeId,
         items: cart.lines.map((l) => ({ product_id: l.product.id, quantity: l.quantity, options: l.options.map((o) => o.choice_id) })),
         address: { line: line.trim(), lat: deliveryPos.lat, lng: deliveryPos.lng }, payment_method: 'cash', notes: notes.trim() || undefined,
+        dest_landmark: landmark.trim() || undefined,
         allow_substitution: canSubstitute ? cart.allowSubstitution : undefined,
         substitution_notes: canSubstitute && cart.allowSubstitution ? cart.substitutionNotes.trim() || undefined : undefined,
         confirm_age: cart.hasAgeRestricted ? true : undefined,
@@ -102,6 +103,7 @@ export default function Cart() {
           <ErrorText text={saveErr} />
         </Card>
       )}
+      <Field label={t('landmark')} value={landmark} onChangeText={setLandmark} placeholder={t('landmarkHint')} maxLength={120} />
       <Field label={t('notes')} value={notes} onChangeText={setNotes} />
 
       {canSubstitute && (

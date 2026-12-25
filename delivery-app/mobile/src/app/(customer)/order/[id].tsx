@@ -15,12 +15,19 @@ export default function Tracking() {
   const { t } = useLang();
   const navigation = useNavigation();
   const [err, setErr] = useState<string | null>(null);
+  const [respondingItemId, setRespondingItemId] = useState<number | null>(null);
   const o = data?.order;
   useEffect(() => { navigation.setOptions({ title: o ? `${o.store.name} · #${o.id}` : t('tracking') }); }, [navigation, o, t]);
   if (!o) return null;
   const idx = FLOW.indexOf(o.status);
   const cancel = async () => {
     try { await api('POST', `/orders/${o.id}/status`, { status: 'cancelled' }); await reload(); } catch (e) { setErr(errText(t, e instanceof ApiError ? e.code : 'unknown')); }
+  };
+  const respondToSubstitution = async (itemId: number, decision: 'accept' | 'reject') => {
+    setErr(null); setRespondingItemId(itemId);
+    try { await api('POST', `/orders/${o.id}/items/${itemId}/substitution-response`, { decision }); await reload(); }
+    catch (e) { setErr(errText(t, e instanceof ApiError ? e.code : 'unknown')); }
+    setRespondingItemId(null);
   };
   return (
     <ScrollView style={{ backgroundColor: colors.bg }} contentContainerStyle={{ padding: 16 }}>
@@ -53,6 +60,23 @@ export default function Tracking() {
           )}
         </Card>
       )}
+      {o.items.filter((i) => i.substitution_state === 'proposed').map((i) => (
+        <Card key={i.id} style={{ borderColor: colors.gold }}>
+          <Text style={{ fontWeight: '700', color: colors.gold }}>{t('substitutionProposedTitle')}</Text>
+          <Text style={{ marginTop: 4 }}>{t('substitutionProposedBody').replace('{original}', i.name).replace('{substitute}', i.substitute_name ?? '')}</Text>
+          <Muted>
+            {(i.substitute_price_delta_cents ?? 0) === 0
+              ? t('substitutionNoPriceChange')
+              : (i.substitute_price_delta_cents ?? 0) > 0
+                ? `${t('substitutionPriceIncrease')} ${money(i.substitute_price_delta_cents ?? 0)}`
+                : `${t('substitutionPriceDecrease')} ${money(Math.abs(i.substitute_price_delta_cents ?? 0))}`}
+          </Muted>
+          <Row style={{ gap: 8, marginTop: 10 }}>
+            <Button title={t('accept')} onPress={() => respondToSubstitution(i.id, 'accept')} busy={respondingItemId === i.id} disabled={respondingItemId !== null} />
+            <Button kind="ghost" title={t('reject')} onPress={() => respondToSubstitution(i.id, 'reject')} busy={respondingItemId === i.id} disabled={respondingItemId !== null} />
+          </Row>
+        </Card>
+      ))}
       <Card>
         {o.items.map((i) => (
           <View key={i.product_id}>
@@ -61,6 +85,8 @@ export default function Tracking() {
               <Text>{money(i.unit_price_cents * i.quantity)}</Text>
             </Row>
             {i.options_snapshot?.map((opt) => <Muted key={opt.choice_id}>{opt.label}</Muted>)}
+            {i.substitution_state === 'accepted' && <Muted>{t('substitutionAcceptedNote')}</Muted>}
+            {i.substitution_state === 'rejected' && <Muted>{t('substitutionRejectedNote')}</Muted>}
           </View>
         ))}
         <Muted>{t('delivery')}: {money(o.delivery_fee_cents)}</Muted>

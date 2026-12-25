@@ -55,11 +55,17 @@ export type OrderItemOption = { choice_id: number; label: string; price_delta_ce
 // server/src/app.js orderView returns the chosen-options snapshot under the key
 // `options_snapshot` (each entry also carries option_id/option_name, unused here) —
 // API.md documents this field as `options`, which the live server does not match.
-export type OrderItem = { product_id: number; name: string; unit_price_cents: number; quantity: number; unit: ProductUnit; options_snapshot?: OrderItemOption[] };
+// substitution_state/substitute_* (Wave 2, JWA-67): order_items.id is now selected too
+// (needed to target a specific line in the propose/respond endpoints below).
+export type SubstitutionState = 'none' | 'proposed' | 'accepted' | 'rejected';
+export type OrderItem = {
+  id: number; product_id: number; name: string; unit_price_cents: number; quantity: number; unit: ProductUnit; options_snapshot?: OrderItemOption[];
+  substitution_state: SubstitutionState; substitute_product_id: number | null; substitute_name: string | null; substitute_price_delta_cents: number | null;
+};
 export type Order = {
   id: number; status: string; payment_method: string; payment_status: string;
   subtotal_cents: number; delivery_fee_cents: number; total_cents: number;
-  dest_line: string; dest_lat: number; dest_lng: number; created_at: string;
+  dest_line: string; dest_lat: number; dest_lng: number; dest_landmark: string | null; created_at: string;
   items: OrderItem[]; events: { status: string; created_at: string }[];
   // category is the store_categories slug (server/src/app.js orderView selects it on `store`);
   // use it with getCategories() to check requires_delivery_code before showing delivery-code UI
@@ -68,6 +74,10 @@ export type Order = {
   courier: { name: string; phone: string | null; location: { lat: number; lng: number; updated_at: string } | null } | null;
   delivery_code: string | null; allow_substitution: 0 | 1; substitution_notes: string | null;
 };
+// GET /courier/cash (Wave 2, JWA-68): a courier's own unremitted cash-on-delivery
+// balance, scoped server-side to their own delivered orders.
+export type CourierCashEntry = { id: number; order_id: number; amount_cents: number; collected_at: string };
+export type CourierCash = { outstanding_cents: number; entries: CourierCashEntry[] };
 
 let categoriesCache: Category[] | null = null;
 let categoriesPromise: Promise<Category[]> | null = null;

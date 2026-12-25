@@ -92,6 +92,22 @@ const en: Dict = {
   reorderNoneAvailableTitle: 'Nothing to reorder', reorderNoneAvailableBody: 'None of the items in this order are available anymore.',
   reorderSomeUnavailableTitle: 'Some items were unavailable', reorderSomeUnavailableBody: 'Added what’s still available to your cart. Not available anymore:',
   reorderErrorTitle: 'Could not reorder',
+  // Wave 2 (JWA-69): nearest-landmark field at checkout + customer accept/reject
+  // of a merchant-proposed per-line substitution on the order tracking screen.
+  landmark: 'Nearest landmark (optional)', landmarkHint: 'e.g. near the big mosque, next to the pharmacy',
+  substitutionProposedTitle: 'The store proposed a substitution',
+  substitutionProposedBody: '"{original}" is unavailable. Replace it with "{substitute}"?',
+  substitutionNoPriceChange: 'No change in price.', substitutionPriceIncrease: 'Price increases by', substitutionPriceDecrease: 'Price decreases by',
+  substitutionAcceptedNote: 'This item was substituted with your approval.', substitutionRejectedNote: 'You declined the proposed substitution for this item.',
+  err_no_pending_proposal: 'This substitution proposal is no longer pending.',
+  // Wave 2 (JWA-70): merchant per-line substitution proposal UI + courier cash-balance tab.
+  proposeSubstitution: 'Propose a substitution', chooseSubstituteProduct: 'Choose a replacement product',
+  substitutionAwaitingCustomer: 'Awaiting customer response', noSubstituteProducts: 'No other available products in your store to offer as a replacement.',
+  err_substitution_not_allowed: 'This order does not allow substitutions.', err_invalid_order_status: 'This order is no longer at a stage where you can propose a substitution.',
+  err_invalid_substitute_product: 'That product cannot be used as a replacement.', err_substitute_unavailable: 'That replacement product is currently unavailable.',
+  err_invalid_quantity: 'That replacement is not sold in a compatible quantity for this line.', err_already_accepted: 'This line was already substituted.',
+  err_substitute_same_as_original: 'Choose a different product than the original.',
+  courierCashTab: 'Cash', courierCashOutstanding: 'Cash in hand (not yet remitted)', courierCashNone: 'No outstanding cash — you are all settled up.',
 };
 const ar: Dict = {
   appName: 'إلك', welcome: 'جائع؟ نوصّل لك.', login: 'تسجيل الدخول', register: 'إنشاء حساب', email: 'البريد الإلكتروني', password: 'كلمة المرور (8 أحرف على الأقل)', name: 'الاسم الكامل',
@@ -180,6 +196,22 @@ const ar: Dict = {
   reorderNoneAvailableTitle: 'لا يوجد ما يمكن إعادة طلبه', reorderNoneAvailableBody: 'لم يعد أي من أصناف هذا الطلب متوفراً.',
   reorderSomeUnavailableTitle: 'بعض الأصناف لم تعد متوفرة', reorderSomeUnavailableBody: 'تمت إضافة ما لا يزال متوفراً إلى سلتك. لم يعد متوفراً:',
   reorderErrorTitle: 'تعذرت إعادة الطلب',
+  // الموجة 2 (JWA-69): حقل أقرب معلم عند إتمام الطلب + قبول/رفض الزبون لاستبدال
+  // مقترح من المتجر لصنف معين في شاشة تتبع الطلب.
+  landmark: 'أقرب معلم (اختياري)', landmarkHint: 'مثال: بجانب المسجد الكبير، قرب الصيدلية',
+  substitutionProposedTitle: 'اقترح المتجر استبدالاً',
+  substitutionProposedBody: '"{original}" غير متوفر. استبداله بـ "{substitute}"؟',
+  substitutionNoPriceChange: 'لا تغيير في السعر.', substitutionPriceIncrease: 'يزيد السعر بمقدار', substitutionPriceDecrease: 'ينقص السعر بمقدار',
+  substitutionAcceptedNote: 'تم استبدال هذا الصنف بموافقتك.', substitutionRejectedNote: 'رفضت الاستبدال المقترح لهذا الصنف.',
+  err_no_pending_proposal: 'اقتراح الاستبدال هذا لم يعد قائماً.',
+  // الموجة 2 (JWA-70): واجهة التاجر لاقتراح استبدال لصنف معين + شاشة رصيد النقد لدى المندوب.
+  proposeSubstitution: 'اقتراح استبدال', chooseSubstituteProduct: 'اختر منتجاً بديلاً',
+  substitutionAwaitingCustomer: 'بانتظار رد الزبون', noSubstituteProducts: 'لا توجد منتجات أخرى متاحة في متجرك لعرضها كبديل.',
+  err_substitution_not_allowed: 'هذا الطلب لا يسمح بالاستبدال.', err_invalid_order_status: 'هذا الطلب لم يعد في مرحلة تسمح باقتراح استبدال.',
+  err_invalid_substitute_product: 'لا يمكن استخدام هذا المنتج كبديل.', err_substitute_unavailable: 'المنتج البديل غير متوفر حالياً.',
+  err_invalid_quantity: 'هذا البديل غير مطابق في وحدة القياس لهذا الصنف.', err_already_accepted: 'تم استبدال هذا الصنف مسبقاً.',
+  err_substitute_same_as_original: 'اختر منتجاً مختلفاً عن الأصلي.',
+  courierCashTab: 'النقد', courierCashOutstanding: 'النقد بحوزتك (لم يُسلَّم بعد)', courierCashNone: 'لا يوجد نقد متبقٍ — حسابك مسدد بالكامل.',
 };
 const dicts: Record<Lang, Dict> = { en, ar };
 

@@ -271,7 +271,8 @@ export function buildApp({ db = openDb(), jwtSecret = process.env.JWT_SECRET } =
   // ---------- orders ----------
   const orderView = (o, req) => {
     if (!o) return null;
-    const items = db.prepare('SELECT product_id,name,unit,unit_price_cents,quantity,options_snapshot FROM order_items WHERE order_id=?').all(o.id)
+    const items = db.prepare(`SELECT id,product_id,name,unit,unit_price_cents,quantity,options_snapshot,
+      substitution_state,substitute_product_id,substitute_name,substitute_price_delta_cents FROM order_items WHERE order_id=?`).all(o.id)
       .map((it) => ({ ...it, options_snapshot: it.options_snapshot ? JSON.parse(it.options_snapshot) : [] }));
     const events = db.prepare('SELECT status,created_at FROM order_events WHERE order_id=? ORDER BY id').all(o.id);
     const store = db.prepare('SELECT id,name,address,lat,lng,category FROM stores WHERE id=?').get(o.store_id);
@@ -311,6 +312,9 @@ export function buildApp({ db = openDb(), jwtSecret = process.env.JWT_SECRET } =
     notes: z.string().max(300).optional(),
     allow_substitution: z.boolean().optional(),
     substitution_notes: z.string().max(300).optional(),
+    // Nearest recognizable landmark (mosque, pharmacy, school...), since official
+    // street addressing is often unreliable — shown to merchant/courier alongside dest_line.
+    dest_landmark: z.string().max(120).optional(),
     confirm_age: z.boolean().optional(),
   });
   app.post('/orders', { preHandler: auth('customer'), config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async (req, reply) => {
@@ -381,8 +385,8 @@ export function buildApp({ db = openDb(), jwtSecret = process.env.JWT_SECRET } =
           db.prepare('UPDATE products SET stock_qty = stock_qty - ? WHERE id=?').run(l.quantity, l.product_id);
         }
       }
-      const r = db.prepare(`INSERT INTO orders (customer_id,store_id,status,payment_method,payment_status,subtotal_cents,delivery_fee_cents,total_cents,dest_line,dest_lat,dest_lng,notes,allow_substitution,substitution_notes,delivery_code)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(req.user.id, store.id, 'placed', b.payment_method, pay.status, totals.subtotal_cents, totals.delivery_fee_cents, totals.total_cents, b.address.line, b.address.lat, b.address.lng, b.notes ?? null, allowSubstitution, b.substitution_notes ?? null, deliveryCode);
+      const r = db.prepare(`INSERT INTO orders (customer_id,store_id,status,payment_method,payment_status,subtotal_cents,delivery_fee_cents,total_cents,dest_line,dest_lat,dest_lng,dest_landmark,notes,allow_substitution,substitution_notes,delivery_code)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(req.user.id, store.id, 'placed', b.payment_method, pay.status, totals.subtotal_cents, totals.delivery_fee_cents, totals.total_cents, b.address.line, b.address.lat, b.address.lng, b.dest_landmark ?? null, b.notes ?? null, allowSubstitution, b.substitution_notes ?? null, deliveryCode);
       orderId = Number(r.lastInsertRowid);
       for (const l of lines) db.prepare('INSERT INTO order_items (order_id,product_id,name,unit,unit_price_cents,quantity,options_snapshot) VALUES (?,?,?,?,?,?,?)')
         .run(orderId, l.product_id, l.name, l.unit, l.unit_price_cents, l.quantity, l.options_snapshot.length ? JSON.stringify(l.options_snapshot) : null);
@@ -442,8 +446,93 @@ export function buildApp({ db = openDb(), jwtSecret = process.env.JWT_SECRET } =
     }
 
     logEvent(o.id, b.status, req.user.id);
-    if (b.status === 'delivered' && o.payment_method === 'cash') db.prepare("UPDATE orders SET payment_status='paid' WHERE id=?").run(o.id);
+    if (b.status === 'delivered' && o.payment_method === 'cash') {
+      db.prepare("UPDATE orders SET payment_status='paid' WHERE id=?").run(o.id);
+      // Courier cash ledger: only when a courier actually holds the cash. An
+      // admin can force-deliver an order that was never claimed by a courier
+      // (courier_id still NULL) — there is no one to log a ledger entry
+      // against in that case, so we skip it rather than invent a holder.
+      // order_id is UNIQUE, and `delivered` is a terminal status with no
+      // outgoing transitions (domain.js TRANSITIONS), so INSERT OR IGNORE is
+      // just defense in depth, not the only thing preventing a duplicate row.
+      if (o.courier_id != null) {
+        db.prepare('INSERT OR IGNORE INTO courier_cash (order_id, amount_cents) VALUES (?,?)').run(o.id, o.total_cents);
+      }
+    }
     return { order: orderView(db.prepare('SELECT * FROM orders WHERE id=?').get(o.id), req) };
+  });
+
+  // ---------- per-line substitution (Wave 2 #1) ----------
+  // Only while the merchant is actively picking the order; once it's ready/picked
+  // up there's nothing left to substitute, and before accepted the merchant hasn't started.
+  const SUBSTITUTABLE_ORDER_STATUSES = ['accepted', 'preparing'];
+  const proposeSubstitutionSchema = z.object({ substitute_product_id: z.number().int() });
+  app.post('/orders/:id/items/:itemId/propose-substitution', { preHandler: auth('merchant', 'admin') }, async (req, reply) => {
+    const orderId = z.coerce.number().int().parse(req.params.id);
+    const itemId = z.coerce.number().int().parse(req.params.itemId);
+    const b = proposeSubstitutionSchema.parse(req.body);
+    const o = db.prepare('SELECT * FROM orders WHERE id=?').get(orderId);
+    if (!o || !ownsStore(req, o.store_id)) return reply.code(404).send({ error: 'not_found' });
+    if (!o.allow_substitution) return reply.code(422).send({ error: 'substitution_not_allowed' });
+    if (!SUBSTITUTABLE_ORDER_STATUSES.includes(o.status)) return reply.code(409).send({ error: 'invalid_order_status', status: o.status });
+    const item = db.prepare('SELECT * FROM order_items WHERE id=? AND order_id=?').get(itemId, orderId);
+    if (!item) return reply.code(404).send({ error: 'item_not_found' });
+    if (item.substitution_state === 'accepted') return reply.code(409).send({ error: 'already_accepted' });
+    if (b.substitute_product_id === item.product_id) return reply.code(422).send({ error: 'substitute_same_as_original' });
+    // substitute must come from the same store — the merchant's own catalogue, never trusted from elsewhere
+    const substitute = db.prepare('SELECT * FROM products WHERE id=? AND store_id=?').get(b.substitute_product_id, o.store_id);
+    if (!substitute) return reply.code(422).send({ error: 'invalid_substitute_product' });
+    if (!substitute.available) return reply.code(409).send({ error: 'substitute_unavailable' });
+    if (!isValidQuantity(substitute.unit, item.quantity)) return reply.code(422).send({ error: 'invalid_quantity', unit: substitute.unit });
+    // price delta is always computed server-side from the substitute's own price, never accepted from the client
+    const priceDeltaCents = substitute.price_cents - item.unit_price_cents;
+    db.prepare(`UPDATE order_items SET substitution_state='proposed', substitute_product_id=?, substitute_name=?, substitute_price_delta_cents=? WHERE id=?`)
+      .run(substitute.id, substitute.name, priceDeltaCents, itemId);
+    return { order: orderView(db.prepare('SELECT * FROM orders WHERE id=?').get(orderId), req) };
+  });
+
+  const substitutionResponseSchema = z.object({ decision: z.enum(['accept', 'reject']) });
+  app.post('/orders/:id/items/:itemId/substitution-response', { preHandler: auth() }, async (req, reply) => {
+    const orderId = z.coerce.number().int().parse(req.params.id);
+    const itemId = z.coerce.number().int().parse(req.params.itemId);
+    const b = substitutionResponseSchema.parse(req.body);
+    const o = db.prepare('SELECT * FROM orders WHERE id=?').get(orderId);
+    if (!o) return reply.code(404).send({ error: 'not_found' });
+    // only the customer who placed the order (or an admin) may decide; 404 to avoid leaking existence
+    if (!(req.user.role === 'admin' || (req.user.role === 'customer' && req.user.id === o.customer_id))) return reply.code(404).send({ error: 'not_found' });
+    const item = db.prepare('SELECT * FROM order_items WHERE id=? AND order_id=?').get(itemId, orderId);
+    if (!item) return reply.code(404).send({ error: 'item_not_found' });
+    if (item.substitution_state !== 'proposed') return reply.code(409).send({ error: 'no_pending_proposal' });
+
+    if (b.decision === 'reject') {
+      db.prepare("UPDATE order_items SET substitution_state='rejected' WHERE id=?").run(itemId);
+      return { order: orderView(db.prepare('SELECT * FROM orders WHERE id=?').get(orderId), req) };
+    }
+
+    db.exec('BEGIN');
+    try {
+      // stock decremented only on accept, and only now (never at proposal time)
+      const substitute = db.prepare('SELECT * FROM products WHERE id=?').get(item.substitute_product_id);
+      if (substitute.stock_qty != null) {
+        if (item.quantity > substitute.stock_qty) throw Object.assign(new Error('out_of_stock'), { code: 'out_of_stock' });
+        db.prepare('UPDATE products SET stock_qty = stock_qty - ? WHERE id=?').run(item.quantity, substitute.id);
+      }
+      // the original line's stock was decremented at order placement; give it back now that it's no longer being fulfilled
+      db.prepare('UPDATE products SET stock_qty = stock_qty + ? WHERE id=? AND stock_qty IS NOT NULL').run(item.quantity, item.product_id);
+      db.prepare(`UPDATE order_items SET substitution_state='accepted', product_id=?, name=?, unit=?, unit_price_cents=?, options_snapshot=NULL WHERE id=?`)
+        .run(substitute.id, substitute.name, substitute.unit, substitute.price_cents, itemId);
+      // totals recomputed server-side atomically from the now-updated line prices; delivery fee is distance-based and unaffected
+      const lines = db.prepare('SELECT unit_price_cents,quantity FROM order_items WHERE order_id=?').all(orderId);
+      const subtotalCents = lines.reduce((s, l) => s + Math.round(l.unit_price_cents * l.quantity), 0);
+      db.prepare("UPDATE orders SET subtotal_cents=?, total_cents=?, updated_at=datetime('now') WHERE id=?")
+        .run(subtotalCents, subtotalCents + o.delivery_fee_cents, orderId);
+      db.exec('COMMIT');
+    } catch (e) {
+      db.exec('ROLLBACK');
+      if (e.code === 'out_of_stock') return reply.code(409).send({ error: 'out_of_stock' });
+      throw e;
+    }
+    return { order: orderView(db.prepare('SELECT * FROM orders WHERE id=?').get(orderId), req) };
   });
 
   // ---------- merchant orders inbox ----------
@@ -498,6 +587,15 @@ export function buildApp({ db = openDb(), jwtSecret = process.env.JWT_SECRET } =
       ON CONFLICT(courier_id) DO UPDATE SET lat=excluded.lat,lng=excluded.lng,updated_at=datetime('now')`).run(req.user.id, b.lat, b.lng);
     return { ok: true };
   });
+  // Courier's own outstanding cash-in-hand balance: unremitted cash collected
+  // on this courier's own delivered orders. Scoped to req.user.id — a courier
+  // can never see another courier's cash.
+  app.get('/courier/cash', { preHandler: auth('courier') }, async (req) => {
+    const entries = db.prepare(`SELECT cc.id, cc.order_id, cc.amount_cents, cc.collected_at
+      FROM courier_cash cc JOIN orders o ON o.id = cc.order_id
+      WHERE o.courier_id = ? AND cc.remitted_at IS NULL ORDER BY cc.collected_at`).all(req.user.id);
+    return { outstanding_cents: entries.reduce((s, e) => s + e.amount_cents, 0), entries };
+  });
 
   // ---------- admin ----------
   const storeCreateSchema = z.object({
@@ -543,6 +641,46 @@ export function buildApp({ db = openDb(), jwtSecret = process.env.JWT_SECRET } =
     const r = db.prepare('INSERT INTO users (email,password_hash,name,phone,role,store_id) VALUES (?,?,?,?,?,?)')
       .run(email, bcrypt.hashSync(b.password, 10), b.name, b.phone, 'merchant', b.store_id);
     return reply.code(201).send({ user: getUser(Number(r.lastInsertRowid)) });
+  });
+  // Unremitted courier cash, grouped per courier (one entry per
+  // not-yet-handed-over cash order) so an admin can see at a glance who is
+  // currently holding how much, and drill into the individual orders.
+  app.get('/admin/courier-cash', { preHandler: auth('admin') }, async () => {
+    const rows = db.prepare(`SELECT cc.id, cc.order_id, cc.amount_cents, cc.collected_at, o.courier_id, u.name, u.phone
+      FROM courier_cash cc JOIN orders o ON o.id = cc.order_id JOIN users u ON u.id = o.courier_id
+      WHERE cc.remitted_at IS NULL ORDER BY o.courier_id, cc.collected_at`).all();
+    const byCourier = new Map();
+    for (const r of rows) {
+      if (!byCourier.has(r.courier_id)) byCourier.set(r.courier_id, { courier_id: r.courier_id, name: r.name, phone: r.phone, outstanding_cents: 0, entries: [] });
+      const c = byCourier.get(r.courier_id);
+      c.outstanding_cents += r.amount_cents;
+      c.entries.push({ id: r.id, order_id: r.order_id, amount_cents: r.amount_cents, collected_at: r.collected_at });
+    }
+    return { couriers: [...byCourier.values()] };
+  });
+  // Marks a courier's outstanding cash as handed over. Defaults to the
+  // courier's entire outstanding balance; `order_ids` lets an admin confirm
+  // only part of it (e.g. the courier only brought some of what they owe).
+  const remitSchema = z.object({ courier_id: z.number().int(), order_ids: z.array(z.number().int()).optional() });
+  app.post('/admin/courier-cash/remit', { preHandler: auth('admin') }, async (req, reply) => {
+    const b = remitSchema.parse(req.body);
+    if (!db.prepare('SELECT 1 FROM users WHERE id=? AND role=?').get(b.courier_id, 'courier')) return reply.code(422).send({ error: 'courier_not_found' });
+    const outstanding = db.prepare(`SELECT cc.id, cc.order_id, cc.amount_cents FROM courier_cash cc JOIN orders o ON o.id = cc.order_id
+      WHERE o.courier_id = ? AND cc.remitted_at IS NULL`).all(b.courier_id);
+    const toRemit = b.order_ids
+      ? outstanding.filter((e) => b.order_ids.includes(e.order_id))
+      : outstanding;
+    if (b.order_ids) {
+      // every requested order_id must actually be this courier's own outstanding cash
+      const outstandingOrderIds = new Set(outstanding.map((e) => e.order_id));
+      const unknown = b.order_ids.filter((id) => !outstandingOrderIds.has(id));
+      if (unknown.length) return reply.code(422).send({ error: 'not_outstanding_for_courier', order_ids: unknown });
+    }
+    if (!toRemit.length) return { remitted_count: 0, remitted_cents: 0 };
+    const ids = toRemit.map((e) => e.id);
+    db.prepare(`UPDATE courier_cash SET remitted_at=datetime('now'), remitted_by_admin=? WHERE id IN (${ids.map(() => '?').join(',')})`)
+      .run(req.user.id, ...ids);
+    return { remitted_count: toRemit.length, remitted_cents: toRemit.reduce((s, e) => s + e.amount_cents, 0) };
   });
   app.get('/admin/stats', { preHandler: auth('admin') }, async () => ({
     orders: db.prepare('SELECT status, COUNT(*) AS n FROM orders GROUP BY status').all(),
