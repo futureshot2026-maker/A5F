@@ -4,7 +4,7 @@ import { ActivityIndicator, FlatList, Pressable, Text, View } from 'react-native
 import { Store, money } from '../../../lib/api';
 import { useApi, useCategories, useLocation } from '../../../lib/hooks';
 import { errText, useLang } from '../../../lib/i18n';
-import { Button, Card, Muted, Row, colors } from '../../../lib/ui';
+import { Badge, Button, Card, Muted, Row, colors } from '../../../lib/ui';
 
 export default function CategoryStores() {
   const { slug } = useLocalSearchParams<{ slug: string }>();
@@ -38,6 +38,12 @@ export default function CategoryStores() {
                     <Text style={{ color: colors.gold, fontWeight: '700' }}>{st.eta_minutes ? `${st.eta_minutes} ${t('unitMin')}` : ''}</Text>
                   </Row>
                   <Muted>{st.distance_km != null ? `${st.distance_km} ${t('unitKm')}` : ''} · {t('min')} {money(st.min_order_cents)}</Muted>
+                  {st.verified === 1 || st.price_match_pledge === 1 ? (
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+                      {st.verified === 1 ? <Badge text={t('verifiedBadge')} tone="ok" /> : null}
+                      {st.price_match_pledge === 1 ? <Badge text={t('priceMatchPledgeBadge')} tone="gold" /> : null}
+                    </View>
+                  ) : null}
                   {!st.is_open ? <Text style={{ color: colors.danger, marginTop: 4 }}>{t('closed')}</Text> : st.deliverable === false ? <Text style={{ color: colors.danger, marginTop: 4 }}>{t('outOfRange')}</Text> : null}
                 </Card>
               </Pressable>

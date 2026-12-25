@@ -61,6 +61,37 @@ const en: Dict = {
   err_out_of_stock: 'An item just went out of stock.', err_prescription_required: 'This item requires a prescription and cannot be ordered in-app.',
   err_store_closed: 'This store is closed.', err_address_outside_palestine: 'Please choose a delivery address inside Palestine.',
   err_product_unavailable: 'An item is no longer available.',
+  // Wave 1 (JWA-63): verified/price-match store flags + Trust & Safety screen.
+  // Both badges render only when the API sends the flag as true — never assumed.
+  verifiedBadge: 'Verified by Elak', priceMatchPledgeBadge: 'Price pledge: in-app price = in-store price',
+  trustSafety: 'Trust & Safety', trustSafetyTitle: 'Trust & Safety',
+  trustSafetyIntro: 'This page only lists things Elak actually does today. We will not list a feature here before it is real.',
+  trustSafetyDeliveryCodeTitle: 'Delivery confirmation code',
+  trustSafetyDeliveryCodeBody: 'Orders from stores that require it get a one-time code. The courier must get this code from you before the order is marked delivered, so a delivery cannot be confirmed without you.',
+  trustSafetyCodLimitTitle: 'Cash-on-delivery limits',
+  trustSafetyCodLimitBody: 'Some categories cap how large a cash-on-delivery order can be, to limit the courier carrying large sums of cash and reduce fraud risk.',
+  trustSafetyAgeRxTitle: 'Age-restricted and prescription items',
+  trustSafetyAgeRxBody: 'Age-restricted items require you to confirm you are of legal age before ordering. Items that require a prescription cannot be ordered in the app at all — you are asked to contact the pharmacy directly.',
+  trustSafetyAccountDeletionTitle: 'Account deletion',
+  trustSafetyAccountDeletionBody: 'You can permanently delete your account and personal data at any time from your account settings.',
+  trustSafetyReportsTitle: 'Reporting a problem',
+  trustSafetyReportsBody: 'You can report abuse, a bug, or ask for help at any time; our team follows up by email if you leave one.',
+  trustSafetyManageAccount: 'Manage account deletion', trustSafetyOpenSupport: 'Report a problem',
+  // Wave 1 (JWA-62): honest order tracking (stale courier location notice) + WhatsApp human support.
+  locationStale: "Live location isn't updating right now — the courier is still on the way.",
+  supportWhatsappTitle: 'Chat with a person on WhatsApp', supportWhatsappBody: 'Skip the form — message our support team directly on WhatsApp.',
+  supportWhatsappButton: 'Open WhatsApp',
+  // Wave 1 (JWA-61): saved addresses, reorder, Arabic-tolerant search.
+  savedAddresses: 'Saved addresses', noSavedAddresses: 'No saved addresses yet.', addAddress: 'Add an address',
+  addressLabel: 'Label', addressLabelHint: 'e.g. Home, Work', addressLine: 'Address',
+  addressUsesCurrentLocation: 'Saved using your current location.',
+  deleteAddress: 'Delete', deleteAddressConfirmTitle: 'Delete this address?',
+  savedAddressLimitReached: 'You have reached the limit of 5 saved addresses. Delete one to add another.',
+  saveThisAddress: 'Save this address for next time',
+  reorder: 'Reorder', reorderReplaceCartBody: 'This will clear your current cart and add this order’s items instead.',
+  reorderNoneAvailableTitle: 'Nothing to reorder', reorderNoneAvailableBody: 'None of the items in this order are available anymore.',
+  reorderSomeUnavailableTitle: 'Some items were unavailable', reorderSomeUnavailableBody: 'Added what’s still available to your cart. Not available anymore:',
+  reorderErrorTitle: 'Could not reorder',
 };
 const ar: Dict = {
   appName: 'إلك', welcome: 'جائع؟ نوصّل لك.', login: 'تسجيل الدخول', register: 'إنشاء حساب', email: 'البريد الإلكتروني', password: 'كلمة المرور (8 أحرف على الأقل)', name: 'الاسم الكامل',
@@ -118,6 +149,37 @@ const ar: Dict = {
   err_out_of_stock: 'أحد الأصناف نفد للتو من المخزون.', err_prescription_required: 'هذا الصنف يتطلب وصفة طبية ولا يمكن طلبه عبر التطبيق.',
   err_store_closed: 'هذا المتجر مغلق.', err_address_outside_palestine: 'يرجى اختيار عنوان توصيل داخل فلسطين.',
   err_product_unavailable: 'أحد الأصناف لم يعد متوفراً.',
+  // الموجة 1 (JWA-63): شارتا التحقق وتعهد السعر + شاشة الثقة والأمان.
+  // الشارتان تظهران فقط عندما يرسل الخادم القيمة الحقيقية true — لا افتراض من التطبيق.
+  verifiedBadge: 'تم التحقق من إلك', priceMatchPledgeBadge: 'تعهد السعر: السعر داخل التطبيق = سعر المحل',
+  trustSafety: 'الثقة والأمان', trustSafetyTitle: 'الثقة والأمان',
+  trustSafetyIntro: 'هذه الصفحة تعرض فقط ما يقدّمه إلك فعلاً اليوم. لن نضيف ميزة هنا قبل أن تكون موجودة فعلاً في التطبيق.',
+  trustSafetyDeliveryCodeTitle: 'رمز تأكيد التسليم',
+  trustSafetyDeliveryCodeBody: 'الطلبات من المتاجر التي تتطلب ذلك تحصل على رمز لمرة واحدة. يجب على المندوب الحصول على هذا الرمز منك قبل أن يُعلَّم الطلب كمُسلَّم، فلا يمكن تأكيد التسليم دون علمك.',
+  trustSafetyCodLimitTitle: 'حدود الدفع عند الاستلام',
+  trustSafetyCodLimitBody: 'بعض الفئات تضع حداً أقصى لحجم الطلب المدفوع نقداً عند الاستلام، لتقليل المبالغ النقدية التي يحملها المندوب وتقليل خطر الاحتيال.',
+  trustSafetyAgeRxTitle: 'الأصناف المقيدة بالعمر والتي تتطلب وصفة طبية',
+  trustSafetyAgeRxBody: 'الأصناف المقيدة بالعمر تتطلب منك تأكيد أنك بالغ السن القانوني قبل الطلب. أما الأصناف التي تتطلب وصفة طبية فلا يمكن طلبها عبر التطبيق إطلاقاً — يُطلب منك التواصل مع الصيدلية مباشرة.',
+  trustSafetyAccountDeletionTitle: 'حذف الحساب',
+  trustSafetyAccountDeletionBody: 'يمكنك حذف حسابك وبياناتك الشخصية نهائياً في أي وقت من إعدادات حسابك.',
+  trustSafetyReportsTitle: 'الإبلاغ عن مشكلة',
+  trustSafetyReportsBody: 'يمكنك الإبلاغ عن إساءة أو خلل أو طلب المساعدة في أي وقت؛ سيتواصل معك فريقنا عبر البريد الإلكتروني إذا تركت عنوانك.',
+  trustSafetyManageAccount: 'إدارة حذف الحساب', trustSafetyOpenSupport: 'الإبلاغ عن مشكلة',
+  // الموجة 1 (JWA-62): تتبع طلب صادق (تنبيه عند توقف موقع المندوب) + دعم بشري عبر واتساب.
+  locationStale: 'الموقع المباشر لا يتحدّث حالياً — المندوب لا يزال في الطريق.',
+  supportWhatsappTitle: 'تحدث مع شخص عبر واتساب', supportWhatsappBody: 'تخطَّ النموذج — راسل فريق الدعم مباشرة عبر واتساب.',
+  supportWhatsappButton: 'فتح واتساب',
+  // الموجة 1 (JWA-61): العناوين المحفوظة، إعادة الطلب، البحث المتسامح مع اللهجة.
+  savedAddresses: 'العناوين المحفوظة', noSavedAddresses: 'لا توجد عناوين محفوظة بعد.', addAddress: 'إضافة عنوان',
+  addressLabel: 'الاسم', addressLabelHint: 'مثال: المنزل، العمل', addressLine: 'العنوان',
+  addressUsesCurrentLocation: 'تم الحفظ باستخدام موقعك الحالي.',
+  deleteAddress: 'حذف', deleteAddressConfirmTitle: 'حذف هذا العنوان؟',
+  savedAddressLimitReached: 'وصلت إلى الحد الأقصى وهو 5 عناوين محفوظة. احذف عنواناً لإضافة آخر.',
+  saveThisAddress: 'احفظ هذا العنوان للمرة القادمة',
+  reorder: 'إعادة الطلب', reorderReplaceCartBody: 'سيؤدي هذا إلى إفراغ سلتك الحالية وإضافة أصناف هذا الطلب بدلاً منها.',
+  reorderNoneAvailableTitle: 'لا يوجد ما يمكن إعادة طلبه', reorderNoneAvailableBody: 'لم يعد أي من أصناف هذا الطلب متوفراً.',
+  reorderSomeUnavailableTitle: 'بعض الأصناف لم تعد متوفرة', reorderSomeUnavailableBody: 'تمت إضافة ما لا يزال متوفراً إلى سلتك. لم يعد متوفراً:',
+  reorderErrorTitle: 'تعذرت إعادة الطلب',
 };
 const dicts: Record<Lang, Dict> = { en, ar };
 

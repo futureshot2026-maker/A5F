@@ -108,8 +108,8 @@ export function Checkbox({ label, checked, onPress }: { label: string; checked: 
   );
 }
 
-export function Badge({ text, tone = 'mute' }: { text: string; tone?: 'mute' | 'danger' | 'gold' }) {
-  const bg = tone === 'danger' ? colors.danger : tone === 'gold' ? colors.gold : colors.line;
+export function Badge({ text, tone = 'mute' }: { text: string; tone?: 'mute' | 'danger' | 'gold' | 'ok' }) {
+  const bg = tone === 'danger' ? colors.danger : tone === 'gold' ? colors.gold : tone === 'ok' ? colors.ok : colors.line;
   const fg = tone === 'mute' ? colors.ink : '#fff';
   return <View style={{ backgroundColor: bg, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 3, alignSelf: 'flex-start' }}><Text style={{ color: fg, fontSize: 12, fontWeight: '700' }}>{text}</Text></View>;
 }

@@ -65,3 +65,20 @@ export function computeTotals(lines, km) {
   const fee = deliveryFeeCents(km);
   return { subtotal_cents: subtotal, delivery_fee_cents: fee, total_cents: subtotal + fee };
 }
+
+// Load-aware dispatch (research/rewan.md #4): a courier already juggling more
+// than this many open (non-terminal) orders is excluded from seeing new ones,
+// so an idle courier gets first look instead of whoever happened to poll at
+// the right moment.
+export const MAX_ACTIVE_ORDERS_PER_COURIER = 1;
+
+// Courier location pushes stop the instant the phone loses signal/battery, so
+// a frozen last-known point can look live for a very long time unless the UI
+// is told to treat it as stale after this long.
+export const COURIER_LOCATION_STALE_MINUTES = 2;
+export function isLocationStale(updatedAt, now = Date.now()) {
+  if (!updatedAt) return true;
+  const ts = Date.parse(`${updatedAt.replace(' ', 'T')}Z`);
+  if (Number.isNaN(ts)) return true;
+  return now - ts > COURIER_LOCATION_STALE_MINUTES * 60 * 1000;
+}

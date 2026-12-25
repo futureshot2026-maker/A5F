@@ -45,7 +45,13 @@ export function openDb(path = process.env.DB_PATH || ':memory:') {
       opening_hours TEXT,
       min_order_cents INTEGER NOT NULL DEFAULT 0,
       prep_minutes INTEGER NOT NULL DEFAULT 20,
-      is_open INTEGER NOT NULL DEFAULT 1
+      is_open INTEGER NOT NULL DEFAULT 1,
+      -- Trust badges: never set by the merchant themselves, only by an admin
+      -- (see PATCH /admin/stores/:id), so they stay a real signal rather than
+      -- a self-declared claim. price_match_pledge is a merchant PROMISE that
+      -- in-app prices match the in-store price, not a system-verified fact.
+      verified INTEGER NOT NULL DEFAULT 0,
+      price_match_pledge INTEGER NOT NULL DEFAULT 0
     );
     CREATE TABLE IF NOT EXISTS products (
       id INTEGER PRIMARY KEY AUTOINCREMENT,

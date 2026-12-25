@@ -4,7 +4,7 @@ import { FlatList, Pressable, Text, View } from 'react-native';
 import { StoreDetail } from '../../../lib/api';
 import { useApi } from '../../../lib/hooks';
 import { errText, useLang } from '../../../lib/i18n';
-import { Card, Muted, Row, colors } from '../../../lib/ui';
+import { Badge, Card, Muted, Row, colors } from '../../../lib/ui';
 
 export default function MallScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -30,6 +30,12 @@ export default function MallScreen() {
               <Pressable accessibilityRole="button" style={{ opacity: blocked ? 0.55 : 1 }}>
                 <Card>
                   <Row><Text style={{ fontSize: 16, fontWeight: '800' }}>{st.name}</Text></Row>
+                  {st.verified === 1 || st.price_match_pledge === 1 ? (
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+                      {st.verified === 1 ? <Badge text={t('verifiedBadge')} tone="ok" /> : null}
+                      {st.price_match_pledge === 1 ? <Badge text={t('priceMatchPledgeBadge')} tone="gold" /> : null}
+                    </View>
+                  ) : null}
                   {!st.is_open ? <Text style={{ color: colors.danger, marginTop: 4 }}>{t('closed')}</Text> : null}
                 </Card>
               </Pressable>

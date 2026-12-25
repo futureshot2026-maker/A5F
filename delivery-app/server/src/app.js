@@ -5,7 +5,7 @@ import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { openDb } from './db.js';
-import { canTransition, haversineKm, MAX_DELIVERY_KM, computeTotals, etaMinutes, isValidQuantity, generateDeliveryCode, MAX_DELIVERY_CODE_ATTEMPTS } from './domain.js';
+import { canTransition, haversineKm, MAX_DELIVERY_KM, computeTotals, etaMinutes, isValidQuantity, generateDeliveryCode, MAX_DELIVERY_CODE_ATTEMPTS, MAX_ACTIVE_ORDERS_PER_COURIER, isLocationStale } from './domain.js';
 import { charge } from './payments.js';
 import { CITIES, isInPalestine, isPalestinianPhone } from './palestine.js';
 
@@ -279,7 +279,7 @@ export function buildApp({ db = openDb(), jwtSecret = process.env.JWT_SECRET } =
     if (o.courier_id && ['ready', 'picked_up', 'delivered'].includes(o.status)) {
       const u = db.prepare('SELECT name,phone FROM users WHERE id=?').get(o.courier_id);
       const s = db.prepare('SELECT lat,lng,updated_at FROM courier_state WHERE courier_id=?').get(o.courier_id);
-      courier = { name: u?.name, phone: u?.phone, location: s?.lat != null ? s : null };
+      courier = { name: u?.name, phone: u?.phone, location: s?.lat != null ? { ...s, stale: isLocationStale(s.updated_at) } : null };
     }
     const isOwnerCustomer = Boolean(req?.user && req.user.role === 'customer' && req.user.id === o.customer_id);
     // Merchant/admin need to call the customer about their own order (SPEC_MULTISTORE.md "زر اتصال"
@@ -467,13 +467,21 @@ export function buildApp({ db = openDb(), jwtSecret = process.env.JWT_SECRET } =
   app.get('/courier/available', { preHandler: auth('courier'), config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (req) => {
     const s = db.prepare('SELECT * FROM courier_state WHERE courier_id=?').get(req.user.id);
     if (!s?.online) return { orders: [] };
+    // load-aware dispatch (research/rewan.md #4): a courier already juggling
+    // more than MAX_ACTIVE_ORDERS_PER_COURIER open orders doesn't get shown
+    // new ones, so an idle courier gets first look instead.
+    const activeOrderCount = db.prepare(
+      "SELECT COUNT(*) AS n FROM orders WHERE courier_id=? AND status NOT IN ('delivered','delivery_failed','cancelled')",
+    ).get(req.user.id).n;
+    if (activeOrderCount > MAX_ACTIVE_ORDERS_PER_COURIER) return { orders: [], active_order_count: activeOrderCount };
     const rows = db.prepare("SELECT * FROM orders WHERE courier_id IS NULL AND status IN ('accepted','preparing','ready')").all();
     const out = rows.map((o) => {
       const store = db.prepare('SELECT name,address,lat,lng FROM stores WHERE id=?').get(o.store_id);
       const toStoreKm = s.lat != null ? haversineKm(s.lat, s.lng, store.lat, store.lng) : null;
       return { id: o.id, status: o.status, store, dest_line: o.dest_line, delivery_fee_cents: o.delivery_fee_cents, to_store_km: toStoreKm == null ? null : Math.round(toStoreKm * 10) / 10 };
-    }).filter((o) => o.to_store_km == null || o.to_store_km <= 10);
-    return { orders: out };
+    }).filter((o) => o.to_store_km == null || o.to_store_km <= 10)
+      .sort((a, b) => (a.to_store_km ?? Infinity) - (b.to_store_km ?? Infinity));
+    return { orders: out, active_order_count: activeOrderCount };
   });
   app.post('/courier/orders/:id/claim', { preHandler: auth('courier'), config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (req, reply) => {
     const id = z.coerce.number().int().parse(req.params.id);
@@ -511,6 +519,19 @@ export function buildApp({ db = openDb(), jwtSecret = process.env.JWT_SECRET } =
     const r = db.prepare(`INSERT INTO stores (name,category,mall_id,description,city_id,lat,lng,address,phone,min_order_cents,prep_minutes)
       VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(b.name, b.category, b.mall_id ?? null, b.description ?? null, b.city_id ?? 'ramallah', b.lat, b.lng, b.address, b.phone ?? null, b.min_order_cents ?? 0, b.prep_minutes ?? cat.default_prep_minutes);
     return reply.code(201).send({ store: db.prepare('SELECT * FROM stores WHERE id=?').get(Number(r.lastInsertRowid)) });
+  });
+  // Trust badges are admin-settable only (never by the merchant themselves):
+  // `verified` is an admin attestation, `price_match_pledge` is the merchant's
+  // promise that in-app prices match in-store prices, recorded here only once
+  // an admin has confirmed the merchant made that pledge.
+  app.patch('/admin/stores/:id', { preHandler: auth('admin') }, async (req, reply) => {
+    const id = z.coerce.number().int().parse(req.params.id);
+    if (!db.prepare('SELECT 1 FROM stores WHERE id=?').get(id)) return reply.code(404).send({ error: 'not_found' });
+    const b = z.object({ verified: z.boolean().optional(), price_match_pledge: z.boolean().optional() }).parse(req.body);
+    const sets = [], vals = [];
+    for (const [k, v] of Object.entries(b)) { sets.push(`${k}=?`); vals.push(v ? 1 : 0); }
+    if (sets.length) { vals.push(id); db.prepare(`UPDATE stores SET ${sets.join(',')} WHERE id=?`).run(...vals); }
+    return { store: db.prepare('SELECT * FROM stores WHERE id=?').get(id) };
   });
   const merchantCreateSchema = z.object({ email: z.string().email().max(120), password: z.string().min(8).max(100), name: z.string().min(1).max(80), phone: phoneSchema, store_id: z.number().int() });
   app.post('/admin/merchants', { preHandler: auth('admin') }, async (req, reply) => {

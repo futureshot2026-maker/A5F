@@ -18,7 +18,11 @@ export default function Account() {
       <View style={{ height: 8 }} />
       <Button kind="ghost" title={t('language')} onPress={() => router.push('/settings/language')} />
       <View style={{ height: 8 }} />
+      <Button kind="ghost" title={t('savedAddresses')} onPress={() => router.push('/settings/addresses')} />
+      <View style={{ height: 8 }} />
       <Button kind="ghost" title={t('support')} onPress={() => router.push('/settings/support')} />
+      <View style={{ height: 8 }} />
+      <Button kind="ghost" title={t('trustSafety')} onPress={() => router.push('/settings/trust-safety')} />
       <View style={{ height: 8 }} />
       <Button kind="ghost" title={t('logout')} onPress={logout} />
       <View style={{ height: 24 }} />

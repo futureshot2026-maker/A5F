@@ -31,6 +31,10 @@ export type Store = {
   description: string | null; city_id: string; address: string; lat: number; lng: number; phone: string | null;
   min_order_cents: number; prep_minutes: number; is_open: number; opening_hours: Record<string, [string, string]> | null;
   distance_km?: number; eta_minutes?: number; deliverable?: boolean;
+  // Admin-settable only (no merchant-facing endpoint sets these) — render exactly
+  // as returned by the API, never inferred/assumed client-side. Optional because
+  // the server may not send them yet for every store.
+  verified?: 0 | 1; price_match_pledge?: 0 | 1;
 };
 export type ProductOptionChoice = { id: number; label: string; price_delta_cents: number };
 export type ProductOptionGroup = { id: number; name: string; min_choices: number; max_choices: number; choices: ProductOptionChoice[] };
@@ -114,3 +118,9 @@ export async function api<T>(method: string, path: string, body?: unknown): Prom
 }
 
 export const money = (cents: number) => `${(cents / 100).toFixed(2)} ₪`;
+
+// Server timestamps come from SQLite's datetime('now'), e.g. "2026-12-24 10:00:00" —
+// UTC but with no 'T'/'Z', which some JS engines parse as local time instead of UTC.
+// Treat anything without an explicit offset as UTC, matching what the server wrote.
+const parseServerDate = (iso: string) => new Date(/[zZ]|[+-]\d\d:\d\d$/.test(iso) ? iso : `${iso.replace(' ', 'T')}Z`);
+export const isStale = (iso: string, maxAgeMs = 2 * 60 * 1000) => Date.now() - parseServerDate(iso).getTime() > maxAgeMs;

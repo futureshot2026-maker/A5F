@@ -3,6 +3,7 @@ import { ScrollView, Text, View } from 'react-native';
 import { ApiError, api } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { errText, useLang } from '../../lib/i18n';
+import { SUPPORT_WHATSAPP_NUMBER, openWhatsAppSupport } from '../../lib/support';
 import { Button, Card, ErrorText, Field, Muted, colors } from '../../lib/ui';
 
 type Category = 'abuse' | 'support' | 'bug' | 'other';
@@ -30,6 +31,13 @@ export default function SupportScreen() {
 
   return (
     <ScrollView style={{ backgroundColor: colors.bg }} contentContainerStyle={{ padding: 24 }} keyboardShouldPersistTaps="handled">
+      {SUPPORT_WHATSAPP_NUMBER ? (
+        <Card>
+          <Text style={{ fontSize: 16, fontWeight: '700', marginBottom: 8 }}>{t('supportWhatsappTitle')}</Text>
+          <Muted>{t('supportWhatsappBody')}</Muted>
+          <Button title={t('supportWhatsappButton')} onPress={() => openWhatsAppSupport()} style={{ marginTop: 10 }} />
+        </Card>
+      ) : null}
       <Card>
         <Text style={{ fontSize: 16, fontWeight: '700', marginBottom: 8 }}>{t('supportTitle')}</Text>
         <Muted>{t('supportBody')}</Muted>

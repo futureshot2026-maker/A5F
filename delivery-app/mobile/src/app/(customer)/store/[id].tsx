@@ -82,6 +82,12 @@ export default function StoreScreen() {
         <View style={{ flex: 1 }}>
           <Text style={{ fontSize: 22, fontWeight: '800' }}>{data.store.name}</Text>
           <Muted>{data.store.address}</Muted>
+          {data.store.verified === 1 || data.store.price_match_pledge === 1 ? (
+            <View style={{ flexDirection: isRTL ? 'row-reverse' : 'row', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+              {data.store.verified === 1 ? <Badge text={t('verifiedBadge')} tone="ok" /> : null}
+              {data.store.price_match_pledge === 1 ? <Badge text={t('priceMatchPledgeBadge')} tone="gold" /> : null}
+            </View>
+          ) : null}
         </View>
       </Row>
       {storeClosed && <Text style={{ color: colors.danger, marginTop: 6 }}>{t('closed')}</Text>}

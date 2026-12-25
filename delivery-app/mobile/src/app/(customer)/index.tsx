@@ -1,10 +1,21 @@
 import { Link } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, Text, View } from 'react-native';
 import { SearchResult, Store, money } from '../../lib/api';
 import { useApi, useCategories, useLocation } from '../../lib/hooks';
 import { errText, useLang } from '../../lib/i18n';
-import { Card, Field, GlyphBadge, Muted, Row, colors } from '../../lib/ui';
+import { normalizeArabic, stripDiacritics } from '../../lib/search';
+import { Badge, Card, Field, GlyphBadge, Muted, Row, colors } from '../../lib/ui';
+
+// Debounce before hitting the server while the user is still typing.
+function useDebounced<T>(value: T, delayMs: number): T {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const id = setTimeout(() => setDebounced(value), delayMs);
+    return () => clearTimeout(id);
+  }, [value, delayMs]);
+  return debounced;
+}
 
 function StoreCard({ store }: { store: Store }) {
   const { t } = useLang();
@@ -18,6 +29,12 @@ function StoreCard({ store }: { store: Store }) {
             <Text style={{ color: colors.gold, fontWeight: '700' }}>{store.eta_minutes ? `${store.eta_minutes} ${t('unitMin')}` : ''}</Text>
           </Row>
           <Muted>{store.distance_km != null ? `${store.distance_km} ${t('unitKm')}` : ''} · {t('min')} {money(store.min_order_cents)}</Muted>
+          {store.verified === 1 || store.price_match_pledge === 1 ? (
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+              {store.verified === 1 ? <Badge text={t('verifiedBadge')} tone="ok" /> : null}
+              {store.price_match_pledge === 1 ? <Badge text={t('priceMatchPledgeBadge')} tone="gold" /> : null}
+            </View>
+          ) : null}
           {!store.is_open ? <Text style={{ color: colors.danger, marginTop: 4 }}>{t('closed')}</Text> : store.deliverable === false ? <Text style={{ color: colors.danger, marginTop: 4 }}>{t('outOfRange')}</Text> : null}
         </Card>
       </Pressable>
@@ -30,13 +47,31 @@ export default function Home() {
   const { t, lang } = useLang();
   const categories = useCategories();
   const [q, setQ] = useState('');
-  const query = q.trim();
+  const query = useDebounced(q.trim(), 300);
 
+  // Fetched unconditionally (not just when idle) so its already-loaded, full
+  // Store objects can also back the Arabic-dialect-tolerant match below.
   const nearbyPath = loc ? `/stores?lat=${loc.lat}&lng=${loc.lng}` : null;
-  const { data: nearby, loading: nearbyLoading } = useApi<{ stores: Store[] }>(query ? null : nearbyPath);
+  const { data: nearby, loading: nearbyLoading } = useApi<{ stores: Store[] }>(nearbyPath);
 
-  const searchPath = loc && query.length >= 2 ? `/search?q=${encodeURIComponent(query)}&lat=${loc.lat}&lng=${loc.lng}` : null;
+  // Diacritics-only stripping is always safe to send to the server's raw substring
+  // search (server/src/app.js GET /search has no normalization of its own) — it
+  // can only widen matches, never narrow them away from a correctly-spelled name.
+  const searchPath = loc && query.length >= 2 ? `/search?q=${encodeURIComponent(stripDiacritics(query))}&lat=${loc.lat}&lng=${loc.lng}` : null;
   const { data: results, error: searchError, loading: searchLoading } = useApi<SearchResult>(searchPath);
+
+  // Folding hamza/alef-maqsura/taa-marbuta variants (normalizeArabic) is lossy and
+  // only safe to use when comparing two strings both already folded the same way —
+  // so it runs here, locally, against the nearby stores already loaded on this
+  // device, to catch dialect-spelled queries ("صيدليه") against a correctly-spelled
+  // stored name ("صيدلية") that the server's raw substring search would miss.
+  // This only covers nearby stores (no full store/product catalog is available to
+  // the client) — it supplements, never replaces, the server's own results.
+  const normQuery = normalizeArabic(query);
+  const dialectMatchedStores = query.length >= 2
+    ? (nearby?.stores ?? []).filter((s) => normalizeArabic(s.name).includes(normQuery) && !(results?.stores ?? []).some((rs) => rs.id === s.id))
+    : [];
+  const matchedStores = [...(results?.stores ?? []), ...dialectMatchedStores];
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
@@ -48,7 +83,7 @@ export default function Home() {
           {searchLoading && <ActivityIndicator />}
           {searchError && <Text style={{ color: colors.danger }}>{errText(t, searchError)}</Text>}
           <FlatList
-            data={[...(results?.stores ?? []).map((s) => ({ kind: 'store' as const, s })), ...(results?.products ?? []).map((p) => ({ kind: 'product' as const, p }))]}
+            data={[...matchedStores.map((s) => ({ kind: 'store' as const, s })), ...(results?.products ?? []).map((p) => ({ kind: 'product' as const, p }))]}
             keyExtractor={(r, i) => (r.kind === 'store' ? `s${r.s.id}` : `p${r.p.id}`) + i}
             ListEmptyComponent={!searchLoading ? <Muted>{t('noResults')}</Muted> : undefined}
             renderItem={({ item }) =>

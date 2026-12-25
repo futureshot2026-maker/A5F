@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { buildApp } from '../src/app.js';
 import { openDb } from '../src/db.js';
 import { seed, seedDemoUsers } from '../src/seed.js';
-import { deliveryFeeCents, haversineKm, canTransition, isValidQuantity } from '../src/domain.js';
+import { deliveryFeeCents, haversineKm, canTransition, isValidQuantity, isLocationStale, MAX_ACTIVE_ORDERS_PER_COURIER } from '../src/domain.js';
 
 function setup() {
   const db = openDb(':memory:'); seed(db); seedDemoUsers(db, 'password-123');
@@ -39,6 +39,16 @@ test('domain: fee (ILS), distance, transition rules and quantity validation', ()
   assert.equal(isValidQuantity('kg', 1.5), true);
   assert.equal(isValidQuantity('kg', 1.3), false);
   assert.equal(isValidQuantity('kg', -1), false);
+});
+
+test('domain: courier location staleness threshold (2 minutes)', () => {
+  const now = Date.UTC(2026, 0, 1, 12, 0, 0);
+  const fmt = (ms) => new Date(ms).toISOString().slice(0, 19).replace('T', ' ');
+  assert.equal(isLocationStale(fmt(now - 30 * 1000), now), false); // 30s old: fresh
+  assert.equal(isLocationStale(fmt(now - 119 * 1000), now), false); // just under 2 min
+  assert.equal(isLocationStale(fmt(now - 121 * 1000), now), true); // just over 2 min
+  assert.equal(isLocationStale(fmt(now - 5 * 60 * 1000), now), true); // 5 min old: stale
+  assert.equal(isLocationStale(null, now), true); // no location ever reported: treat as stale
 });
 
 test('register, login, duplicate email, weak password, no self-service merchant/admin', async () => {
@@ -458,4 +468,110 @@ test('authorization isolation between customers, merchants and couriers', async 
   assert.equal((await call('GET', `/orders/${id}`, { token: k })).status, 404);
   assert.equal((await call('GET', '/orders', { token: c2 })).body.orders.length, 0);
   assert.equal((await call('GET', '/admin/stats', { token: c1 })).status, 403);
+});
+
+test('store trust badges (verified, price_match_pledge): off by default, admin-settable only, exposed in /stores and /stores/:id', async () => {
+  const ctx = setup(); const { call, login, store } = ctx;
+  const falafelId = store('فلافل الحارة').id;
+
+  const before = await call('GET', '/stores');
+  const falafelBefore = before.body.stores.find((s) => s.id === falafelId);
+  assert.equal(falafelBefore.verified, 0);
+  assert.equal(falafelBefore.price_match_pledge, 0);
+
+  // the merchant can patch their own store, but the badge fields are not part
+  // of that schema, so they are silently ignored rather than applied
+  const m = await login('restaurant1@demo.local');
+  const merchantAttempt = await call('PATCH', `/stores/${falafelId}`, { token: m, body: { verified: true, price_match_pledge: true, is_open: true } });
+  assert.equal(merchantAttempt.status, 200);
+  assert.equal(merchantAttempt.body.store.verified, 0);
+  assert.equal(merchantAttempt.body.store.price_match_pledge, 0);
+
+  // the admin-only endpoint itself rejects a merchant
+  assert.equal((await call('PATCH', `/admin/stores/${falafelId}`, { token: m, body: { verified: true } })).status, 403);
+  assert.equal((await call('PATCH', `/admin/stores/${falafelId}`, { body: { verified: true } })).status, 401);
+
+  const a = await login('admin@demo.local');
+  const updated = await call('PATCH', `/admin/stores/${falafelId}`, { token: a, body: { verified: true, price_match_pledge: true } });
+  assert.equal(updated.status, 200);
+  assert.equal(updated.body.store.verified, 1);
+  assert.equal(updated.body.store.price_match_pledge, 1);
+
+  const detail = await call('GET', `/stores/${falafelId}`);
+  assert.equal(detail.body.store.verified, 1);
+  assert.equal(detail.body.store.price_match_pledge, 1);
+  const after = await call('GET', '/stores');
+  const falafelAfter = after.body.stores.find((s) => s.id === falafelId);
+  assert.equal(falafelAfter.verified, 1);
+  assert.equal(falafelAfter.price_match_pledge, 1);
+
+  assert.equal((await call('PATCH', '/admin/stores/999999', { token: a, body: { verified: true } })).status, 404);
+});
+
+test('GET /courier/available: sorted by distance to store, penalised (excluded) once a courier has more than one open order', async () => {
+  const ctx = setup(); const { call, login, store } = ctx;
+  const [c, mFalafel, mPizza, k] = [
+    await login('customer@demo.local'), await login('restaurant1@demo.local'),
+    await login('grocery1@demo.local'), await login('courier@demo.local'),
+  ];
+  // two merchants are needed because /orders/:id/status requires the status
+  // actor to own the order's store; بيتزا البيرة has no seeded merchant
+  // account, so advance it as admin instead.
+  const admin = await login('admin@demo.local');
+
+  const falafel = await call('POST', '/orders', { token: c, body: restaurantOrder(ctx) });
+  const pizzaStore = store('بيتزا البيرة');
+  const pizzaProduct = ctx.product('بيتزا البيرة', 'بيتزا مارجريتا');
+  const pizza = await call('POST', '/orders', { token: c, body: { store_id: pizzaStore.id, items: [{ product_id: pizzaProduct.id, quantity: 1 }], address: near, payment_method: 'cash' } });
+  const [falafelId, pizzaId] = [falafel.body.order.id, pizza.body.order.id];
+
+  for (const s of ['accepted', 'preparing', 'ready']) await call('POST', `/orders/${falafelId}/status`, { token: mFalafel, body: { status: s } });
+  for (const s of ['accepted', 'preparing', 'ready']) await call('POST', `/orders/${pizzaId}/status`, { token: admin, body: { status: s } });
+
+  // courier is positioned exactly at فلافل الحارة, so that store must sort first
+  const falafelStore = store('فلافل الحارة');
+  await call('POST', '/courier/state', { token: k, body: { online: true, lat: falafelStore.lat, lng: falafelStore.lng } });
+
+  const list1 = await call('GET', '/courier/available', { token: k });
+  assert.equal(list1.body.active_order_count, 0);
+  assert.equal(list1.body.orders.length, 2);
+  assert.equal(list1.body.orders[0].id, falafelId); // closest to the courier's current position
+  assert.ok(list1.body.orders[0].to_store_km <= list1.body.orders[1].to_store_km);
+
+  // claiming one order (1 active order, not > MAX_ACTIVE_ORDERS_PER_COURIER=1) still shows the other
+  assert.equal(MAX_ACTIVE_ORDERS_PER_COURIER, 1);
+  await call('POST', `/courier/orders/${falafelId}/claim`, { token: k });
+  const list2 = await call('GET', '/courier/available', { token: k });
+  assert.equal(list2.body.active_order_count, 1);
+  assert.deepEqual(list2.body.orders.map((o) => o.id), [pizzaId]);
+
+  // claiming the second order too (2 active orders, > 1) excludes any further listing
+  await call('POST', `/courier/orders/${pizzaId}/claim`, { token: k });
+  const list3 = await call('GET', '/courier/available', { token: k });
+  assert.equal(list3.body.active_order_count, 2);
+  assert.deepEqual(list3.body.orders, []);
+});
+
+test('courier location is flagged stale on the order view once updated_at is older than 2 minutes', async () => {
+  const ctx = setup(); const { call, login, db } = ctx;
+  const [c, m, k] = [await login('customer@demo.local'), await login('restaurant1@demo.local'), await login('courier@demo.local')];
+  const placed = await call('POST', '/orders', { token: c, body: restaurantOrder(ctx) });
+  const id = placed.body.order.id;
+  for (const s of ['accepted', 'preparing', 'ready']) await call('POST', `/orders/${id}/status`, { token: m, body: { status: s } });
+  await call('POST', '/courier/state', { token: k, body: { online: true, lat: 31.9040, lng: 35.2036 } });
+  await call('POST', `/courier/orders/${id}/claim`, { token: k });
+  await call('POST', `/orders/${id}/status`, { token: k, body: { status: 'picked_up' } });
+  await call('POST', '/courier/location', { token: k, body: { lat: 31.905, lng: 35.204 } });
+
+  const fresh = await call('GET', `/orders/${id}`, { token: c });
+  assert.equal(fresh.body.order.courier.location.stale, false);
+
+  // simulate the courier's phone having gone silent (signal/battery loss) by
+  // backdating the last report, without a 2-minute real sleep in the test
+  const courierId = db.prepare("SELECT id FROM users WHERE email='courier@demo.local'").get().id;
+  db.prepare("UPDATE courier_state SET updated_at = datetime('now', '-3 minutes') WHERE courier_id = ?").run(courierId);
+
+  const tracked = await call('GET', `/orders/${id}`, { token: c });
+  assert.equal(tracked.body.order.courier.location.stale, true);
+  assert.equal(tracked.body.order.courier.location.lat, 31.905); // the last known point is still shown, just marked stale
 });
