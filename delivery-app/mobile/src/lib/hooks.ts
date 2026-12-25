@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import * as Location from 'expo-location';
 import { ApiError, api, Category, getCategories } from './api';
+import { pendingOrderIdsWithStatus, subscribePendingCount } from './offlineQueue';
 
 // Ramallah/Al-Bireh centre (see server/src/palestine.js CITIES), used only
 // when the user denies location permission.
@@ -48,4 +49,20 @@ export function useCategories() {
   const [categories, setCategories] = useState<Category[] | null>(null);
   useEffect(() => { let alive = true; getCategories().then((c) => { if (alive) setCategories(c); }).catch(() => {}); return () => { alive = false; }; }, []);
   return categories;
+}
+
+// Count of actions (status updates, location pings, road reports) waiting in
+// the offline queue (see offlineQueue.ts) to sync once the network returns.
+export function usePendingSyncCount() {
+  const [n, setN] = useState(0);
+  useEffect(() => subscribePendingCount(setN), []);
+  return n;
+}
+
+// Order ids with a status update still queued offline, for a per-order
+// "pending sync" badge.
+export function usePendingOrderIds() {
+  const [ids, setIds] = useState<Set<number>>(() => pendingOrderIdsWithStatus());
+  useEffect(() => subscribePendingCount(() => setIds(pendingOrderIdsWithStatus())), []);
+  return ids;
 }

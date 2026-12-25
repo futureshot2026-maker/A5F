@@ -5,9 +5,9 @@ import { openDb } from '../src/db.js';
 import { seed, seedDemoUsers } from '../src/seed.js';
 import { isPalestinianPhone, isInPalestine, CITY_IDS, CITIES } from '../src/palestine.js';
 
-function setup() {
+async function setup() {
   const db = openDb(':memory:'); seed(db); seedDemoUsers(db, 'password-123');
-  const app = buildApp({ db, jwtSecret: 't' });
+  const app = await buildApp({ db, jwtSecret: 't' });
   const call = async (method, url, { token, body } = {}) => {
     const res = await app.inject({ method, url, payload: body, headers: token ? { authorization: `Bearer ${token}` } : {} });
     return { status: res.statusCode, body: res.body ? JSON.parse(res.body) : null };
@@ -39,7 +39,7 @@ test('isInPalestine accepts West Bank/Gaza coordinates and rejects far-away ones
 });
 
 test('registration requires a valid Palestinian phone number', async () => {
-  const { call } = setup();
+  const { call } = await setup();
   const noPhone = await call('POST', '/auth/register', { body: { email: 'nophone@test.co', password: 'longenough1', name: 'N' } });
   assert.equal(noPhone.status, 400);
   const badPhone = await call('POST', '/auth/register', { body: { email: 'bad@test.co', password: 'longenough1', name: 'N', phone: '0599123456' } });
@@ -50,7 +50,7 @@ test('registration requires a valid Palestinian phone number', async () => {
 });
 
 test('saved addresses must be inside Palestine', async () => {
-  const { call, login } = setup();
+  const { call, login } = await setup();
   const t = await login('customer@demo.local');
   const bad = await call('POST', '/addresses', { token: t, body: { label: 'بيت', line: 'Madrid', lat: 40.4168, lng: -3.7038 } });
   assert.equal(bad.status, 422); assert.equal(bad.body.error, 'address_outside_palestine');
@@ -59,7 +59,7 @@ test('saved addresses must be inside Palestine', async () => {
 });
 
 test('DELETE /me anonymizes the account, invalidates the token, and de-identifies past orders without breaking referential integrity', async () => {
-  const { call, login, db } = setup();
+  const { call, login, db } = await setup();
   const t = await login('customer@demo.local');
   const placed = await call('POST', '/orders', { token: t, body: orderFor(db, { notes: 'اتصل قبل الوصول' }) });
   const orderId = placed.body.order.id;
@@ -88,7 +88,7 @@ test('DELETE /me anonymizes the account, invalidates the token, and de-identifie
 });
 
 test('POST /reports supports authenticated and anonymous abuse/support reports', async () => {
-  const { call, login, db } = setup();
+  const { call, login, db } = await setup();
   const t = await login('customer@demo.local');
   const placed = await call('POST', '/orders', { token: t, body: orderFor(db) });
   const orderId = placed.body.order.id;
@@ -115,7 +115,7 @@ test('POST /reports supports authenticated and anonymous abuse/support reports',
 });
 
 test('seed data: multistore categories, Palestinian cities, realistic ILS prices, phone-reachable demo accounts', async () => {
-  const { db } = setup();
+  const { db } = await setup();
   const stores = db.prepare('SELECT * FROM stores').all();
   for (const s of stores) {
     assert.ok(CITY_IDS.includes(s.city_id), `${s.name} has a known city_id`);

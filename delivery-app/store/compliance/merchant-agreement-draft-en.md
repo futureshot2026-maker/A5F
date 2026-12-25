@@ -70,6 +70,13 @@ is listed on Elak:
    phone, delivery address, notes) as confidential, using it only to
    fulfil that order, consistent with `store/legal/privacy-policy-en.md`'s
    description of what customers are told.
+10. **Stamp card (optional, Store-configured)**: the Store may turn on a
+    per-store stamp card (a goal of 3–15 delivered orders and an optional
+    reward amount, set by the Store itself). The reward applied when a
+    customer reaches that goal is **funded by the Store, not by Elak** —
+    it reduces the total the Store is owed for that order, the same as
+    the Store choosing to discount an order itself. A Store that does not
+    set a goal has no stamp card and nothing changes for it.
 
 ## 3. Fees and payment
 

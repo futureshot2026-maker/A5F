@@ -175,6 +175,35 @@ export function openDb(path = process.env.DB_PATH || ':memory:') {
       remitted_at TEXT,
       remitted_by_admin INTEGER REFERENCES users(id)
     );
+    -- Wave 3 #1: courier/merchant/admin-reported road closures, checkpoint
+    -- delays, or power outages near a location. Self-expiring (no cron job
+    -- in this codebase) — "active" is computed as expires_at > now() at read
+    -- time, same pattern as everything else here (single Fastify process, no queue).
+    CREATE TABLE IF NOT EXISTS road_reports (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      reporter_id INTEGER NOT NULL REFERENCES users(id),
+      city_id TEXT NOT NULL,
+      lat REAL NOT NULL,
+      lng REAL NOT NULL,
+      radius_m INTEGER NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('closure','checkpoint_delay','power_outage')),
+      extra_minutes INTEGER NOT NULL,
+      ttl_minutes INTEGER NOT NULL,
+      expires_at TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    -- Wave 3 #2: per customer/per store stamp-card progress toward that
+    -- store's own stamp_goal (stores.stamp_goal/stamp_reward_cents below).
+    -- count resets to 0 once a reward is redeemed on a later order, so this
+    -- table only ever tracks the CURRENT cycle, not lifetime totals.
+    CREATE TABLE IF NOT EXISTS stamps (
+      customer_id INTEGER NOT NULL REFERENCES users(id),
+      store_id INTEGER NOT NULL REFERENCES stores(id),
+      count INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      PRIMARY KEY (customer_id, store_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_road_reports_expires ON road_reports(expires_at);
     CREATE INDEX IF NOT EXISTS idx_orders_customer ON orders(customer_id);
     CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);
     CREATE INDEX IF NOT EXISTS idx_products_store ON products(store_id);
@@ -210,6 +239,15 @@ function migrate(db) {
   ensureColumn(db, 'order_items', 'substitute_product_id', 'substitute_product_id INTEGER');
   ensureColumn(db, 'order_items', 'substitute_name', 'substitute_name TEXT');
   ensureColumn(db, 'order_items', 'substitute_price_delta_cents', 'substitute_price_delta_cents INTEGER');
+  // Wave 3 #2: nullable so a store opts in explicitly; merchant sets both via
+  // PATCH /stores/:id. stamp_reward_cents defaults to 0 (no monetary value)
+  // until the merchant configures it, same spirit as min_order_cents' default.
+  ensureColumn(db, 'stores', 'stamp_goal', 'stamp_goal INTEGER');
+  ensureColumn(db, 'stores', 'stamp_reward_cents', 'stamp_reward_cents INTEGER NOT NULL DEFAULT 0');
+  // Wave 3 #2: snapshot of the loyalty discount actually applied to this
+  // order (0 when none), so the amount survives later changes to the store's
+  // stamp_reward_cents setting.
+  ensureColumn(db, 'orders', 'loyalty_discount_cents', 'loyalty_discount_cents INTEGER NOT NULL DEFAULT 0');
 }
 
 // Category reference data is fixed by the spec (stable slugs other tables and

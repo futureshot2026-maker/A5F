@@ -5,11 +5,11 @@ import { DatabaseSync } from 'node:sqlite';
 import { buildApp } from '../src/app.js';
 import { openDb } from '../src/db.js';
 import { seed, seedDemoUsers } from '../src/seed.js';
-import { deliveryFeeCents, haversineKm, canTransition, isValidQuantity, isLocationStale, MAX_ACTIVE_ORDERS_PER_COURIER } from '../src/domain.js';
+import { deliveryFeeCents, haversineKm, canTransition, isValidQuantity, isLocationStale, MAX_ACTIVE_ORDERS_PER_COURIER, routeMidpoint, matchRoadReport } from '../src/domain.js';
 
-function setup() {
+async function setup() {
   const db = openDb(':memory:'); seed(db); seedDemoUsers(db, 'password-123');
-  const app = buildApp({ db, jwtSecret: 't' });
+  const app = await buildApp({ db, jwtSecret: 't' });
   const call = async (method, url, { token, body } = {}) => {
     const res = await app.inject({ method, url, payload: body, headers: token ? { authorization: `Bearer ${token}` } : {} });
     return { status: res.statusCode, body: res.body ? JSON.parse(res.body) : null };
@@ -54,7 +54,7 @@ test('domain: courier location staleness threshold (2 minutes)', () => {
 });
 
 test('register, login, duplicate email, weak password, no self-service merchant/admin', async () => {
-  const ctx = setup(); const { call } = ctx;
+  const ctx = await setup(); const { call } = ctx;
   const r = await call('POST', '/auth/register', { body: { email: 'a@b.co', password: 'longenough1', name: 'A', phone: '+970599000111' } });
   assert.equal(r.status, 201); assert.equal(r.body.user.role, 'customer');
   assert.equal((await call('POST', '/auth/register', { body: { email: 'A@B.co', password: 'longenough1', name: 'A', phone: '+970599000222' } })).status, 409);
@@ -66,7 +66,7 @@ test('register, login, duplicate email, weak password, no self-service merchant/
 });
 
 test('GET /categories lists all v2 categories with business rules', async () => {
-  const { call } = setup();
+  const { call } = await setup();
   const r = await call('GET', '/categories');
   assert.equal(r.status, 200);
   const slugs = r.body.categories.map((c) => c.slug);
@@ -82,7 +82,7 @@ test('GET /categories lists all v2 categories with business rules', async () => 
 });
 
 test('GET /stores: sorted by distance, hides mall children unless mall_id given, filters by category', async () => {
-  const { call, store } = setup();
+  const { call, store } = await setup();
   const r = await call('GET', '/stores?lat=31.9038&lng=35.2034');
   assert.equal(r.status, 200);
   assert.equal(r.body.stores[0].name, 'فلافل الحارة');
@@ -96,7 +96,7 @@ test('GET /stores: sorted by distance, hides mall children unless mall_id given,
 });
 
 test('GET /stores/:id groups products and lists mall children', async () => {
-  const { call, store } = setup();
+  const { call, store } = await setup();
   const r = await call('GET', `/stores/${store('فلافل الحارة').id}`);
   assert.equal(r.status, 200);
   assert.ok(r.body.products.length > 0);
@@ -112,7 +112,7 @@ test('GET /stores/:id groups products and lists mall children', async () => {
 });
 
 test('GET /search matches stores and products', async () => {
-  const { call } = setup();
+  const { call } = await setup();
   const r = await call('GET', '/search?q=فلافل');
   assert.ok(r.body.stores.some((s) => s.name.includes('فلافل')));
   const p = await call('GET', '/search?q=آيفون');
@@ -120,7 +120,7 @@ test('GET /search matches stores and products', async () => {
 });
 
 test('order placement: restaurant, server-side pricing, auth required', async () => {
-  const ctx = setup(); const { call, login } = ctx;
+  const ctx = await setup(); const { call, login } = ctx;
   assert.equal((await call('POST', '/orders', { body: restaurantOrder(ctx) })).status, 401);
   const t = await login('customer@demo.local');
   const r = await call('POST', '/orders', { token: t, body: restaurantOrder(ctx) });
@@ -131,7 +131,7 @@ test('order placement: restaurant, server-side pricing, auth required', async ()
 });
 
 test('rejects below-minimum, outside-Palestine, out-of-range, invalid item, closed store, ordering from a mall', async () => {
-  const ctx = setup(); const { call, login, db, store, product } = ctx;
+  const ctx = await setup(); const { call, login, db, store, product } = ctx;
   const t = await login('customer@demo.local');
   assert.equal((await call('POST', '/orders', { token: t, body: restaurantOrder(ctx, { items: [{ product_id: product('فلافل الحارة', 'فلافل سندوتش').id, quantity: 1 }] }) })).body.error, 'below_minimum_order');
   assert.equal((await call('POST', '/orders', { token: t, body: restaurantOrder(ctx, { address: { line: 'Madrid', lat: 40.4168, lng: -3.7038 } }) })).body.error, 'address_outside_palestine');
@@ -144,7 +144,7 @@ test('rejects below-minimum, outside-Palestine, out-of-range, invalid item, clos
 });
 
 test('grocery: fractional kg quantity, invalid quantity step, out-of-stock with atomic decrement', async () => {
-  const ctx = setup(); const { call, login, db, store, product } = ctx;
+  const ctx = await setup(); const { call, login, db, store, product } = ctx;
   const t = await login('customer@demo.local');
   const rice = product('بقالة الأمل', 'أرز بسمتي');
   const okOrder = { store_id: store('بقالة الأمل').id, items: [{ product_id: rice.id, quantity: 1.5 }], address: near, payment_method: 'cash' };
@@ -165,7 +165,7 @@ test('grocery: fractional kg quantity, invalid quantity step, out-of-stock with 
 });
 
 test('inventory race: two concurrent orders for the last unit of stock — only one wins, stock never goes negative', async () => {
-  const ctx = setup(); const { call, login, db, store, product } = ctx;
+  const ctx = await setup(); const { call, login, db, store, product } = ctx;
   const t = await login('customer@demo.local');
   const rice = product('بقالة الأمل', 'أرز بسمتي');
   db.prepare('UPDATE products SET stock_qty=1 WHERE id=?').run(rice.id);
@@ -186,7 +186,7 @@ test('inventory race: two concurrent orders for the last unit of stock — only 
 });
 
 test('pharmacy: prescription-only item blocked, OTC item orderable, delivery_code issued only to the customer', async () => {
-  const ctx = setup(); const { call, login, store, product } = ctx;
+  const ctx = await setup(); const { call, login, store, product } = ctx;
   const t = await login('customer@demo.local');
   const rx = product('صيدلية الشفاء', 'أموكسيسيلين 500مغ');
   const rxOrder = { store_id: store('صيدلية الشفاء').id, items: [{ product_id: rx.id, quantity: 1 }], address: near, payment_method: 'cash' };
@@ -205,7 +205,7 @@ test('pharmacy: prescription-only item blocked, OTC item orderable, delivery_cod
 });
 
 test('electronics/mobile_shop: cash-on-delivery limit refuses large orders (card is off, so this applies online regardless of method)', async () => {
-  const ctx = setup(); const { call, login, store, product } = ctx;
+  const ctx = await setup(); const { call, login, store, product } = ctx;
   const t = await login('customer@demo.local');
   const tv = product('إلكترو بلس', 'تلفزيون سامسونج 55 بوصة'); // 320000 agorot > 150000 limit
   const order = { store_id: store('إلكترو بلس').id, items: [{ product_id: tv.id, quantity: 1 }], address: near, payment_method: 'cash' };
@@ -214,7 +214,7 @@ test('electronics/mobile_shop: cash-on-delivery limit refuses large orders (card
 });
 
 test('age-restricted product requires confirm_age', async () => {
-  const ctx = setup(); const { call, login, store, product } = ctx;
+  const ctx = await setup(); const { call, login, store, product } = ctx;
   const t = await login('customer@demo.local');
   const knife = product('بقالة الأمل', 'سكين مطبخ احترافي');
   const order = { store_id: store('بقالة الأمل').id, items: [{ product_id: knife.id, quantity: 1 }], address: near, payment_method: 'cash' };
@@ -224,7 +224,7 @@ test('age-restricted product requires confirm_age', async () => {
 });
 
 test('substitution flag is only honored for categories that allow it', async () => {
-  const ctx = setup(); const { call, login, store, product } = ctx;
+  const ctx = await setup(); const { call, login, store, product } = ctx;
   const t = await login('customer@demo.local');
   const rice = product('بقالة الأمل', 'أرز بسمتي');
   const groceryOrder = { store_id: store('بقالة الأمل').id, items: [{ product_id: rice.id, quantity: 1 }], address: near, payment_method: 'cash', allow_substitution: true };
@@ -238,7 +238,7 @@ test('substitution flag is only honored for categories that allow it', async () 
 });
 
 test('product options: price deltas applied, invalid/missing choices rejected', async () => {
-  const ctx = setup(); const { call, login, store, product } = ctx;
+  const ctx = await setup(); const { call, login, store, product } = ctx;
   const t = await login('customer@demo.local');
   const { db } = ctx;
   // use the phone case (cheap accessory with a colour option), not the iPhone
@@ -261,7 +261,7 @@ test('product options: price deltas applied, invalid/missing choices rejected', 
 });
 
 test('electronics/mobile_shop: an expensive single item (e.g. a phone) alone can exceed the cod limit', async () => {
-  const ctx = setup(); const { call, login, store, product, db } = ctx;
+  const ctx = await setup(); const { call, login, store, product, db } = ctx;
   const t = await login('customer@demo.local');
   const phone = product('موبايل زون', 'آيفون 13');
   const colorOpt = db.prepare('SELECT * FROM product_options WHERE product_id=? AND name=?').get(phone.id, 'اللون');
@@ -274,7 +274,7 @@ test('electronics/mobile_shop: an expensive single item (e.g. a phone) alone can
 });
 
 test('card payments are disabled by default (cash on delivery only)', async () => {
-  const ctx = setup(); const { call, login } = ctx;
+  const ctx = await setup(); const { call, login } = ctx;
   const t = await login('customer@demo.local');
   const r = await call('POST', '/orders', { token: t, body: restaurantOrder(ctx, { payment_method: 'card', card_token: 'tok_ok' }) });
   assert.equal(r.status, 402);
@@ -283,7 +283,7 @@ test('card payments are disabled by default (cash on delivery only)', async () =
 });
 
 test('full lifecycle (no delivery code category): place -> accept -> prepare -> ready -> claim -> pickup -> deliver', async () => {
-  const ctx = setup(); const { call, login } = ctx;
+  const ctx = await setup(); const { call, login } = ctx;
   const [c, m, k] = [await login('customer@demo.local'), await login('restaurant1@demo.local'), await login('courier@demo.local')];
   const placed = await call('POST', '/orders', { token: c, body: restaurantOrder(ctx) });
   const id = placed.body.order.id;
@@ -305,7 +305,7 @@ test('full lifecycle (no delivery code category): place -> accept -> prepare -> 
 });
 
 test('delivery-code categories: courier must supply the correct code; wrong codes count down to a lock', async () => {
-  const ctx = setup(); const { call, login, store, product } = ctx;
+  const ctx = await setup(); const { call, login, store, product } = ctx;
   const [c, m, k] = [await login('customer@demo.local'), await login('pharmacy1@demo.local'), await login('courier@demo.local')];
   const otc = product('صيدلية الشفاء', 'باراسيتامول 500مغ');
   const placed = await call('POST', '/orders', { token: c, body: { store_id: store('صيدلية الشفاء').id, items: [{ product_id: otc.id, quantity: 1 }], address: near, payment_method: 'cash' } });
@@ -324,7 +324,7 @@ test('delivery-code categories: courier must supply the correct code; wrong code
 });
 
 test('delivery-code lockout after too many wrong attempts blocks the courier until an admin resolves it', async () => {
-  const ctx = setup(); const { call, login, store, product } = ctx;
+  const ctx = await setup(); const { call, login, store, product } = ctx;
   const [c, m, k] = [await login('customer@demo.local'), await login('pharmacy1@demo.local'), await login('courier@demo.local')];
   const otc = product('صيدلية الشفاء', 'باراسيتامول 500مغ');
   const placed = await call('POST', '/orders', { token: c, body: { store_id: store('صيدلية الشفاء').id, items: [{ product_id: otc.id, quantity: 1 }], address: near, payment_method: 'cash' } });
@@ -351,7 +351,7 @@ test('delivery-code lockout after too many wrong attempts blocks the courier unt
 });
 
 test('courier can report a failed delivery; no automatic restock', async () => {
-  const ctx = setup(); const { call, login, store, product, db } = ctx;
+  const ctx = await setup(); const { call, login, store, product, db } = ctx;
   const [c, m, k] = [await login('customer@demo.local'), await login('grocery1@demo.local'), await login('courier@demo.local')];
   const rice = product('بقالة الأمل', 'أرز بسمتي');
   const placed = await call('POST', '/orders', { token: c, body: { store_id: store('بقالة الأمل').id, items: [{ product_id: rice.id, quantity: 2 }], address: near, payment_method: 'cash' } });
@@ -370,7 +370,7 @@ test('courier can report a failed delivery; no automatic restock', async () => {
 });
 
 test('merchant product management: create, patch, soft-delete when referenced, hard-delete otherwise; isolation across stores', async () => {
-  const ctx = setup(); const { call, login, store, product } = ctx;
+  const ctx = await setup(); const { call, login, store, product } = ctx;
   const m1 = await login('restaurant1@demo.local');
   const falafelId = store('فلافل الحارة').id;
   const created = await call('POST', `/stores/${falafelId}/products`, { token: m1, body: { category: 'أطباق', name: 'صحن حمص إضافي', price_cents: 1000 } });
@@ -403,7 +403,7 @@ test('merchant product management: create, patch, soft-delete when referenced, h
 });
 
 test('bulk product import: up to 500, all-or-nothing on validation failure', async () => {
-  const ctx = setup(); const { call, login, store, db } = ctx;
+  const ctx = await setup(); const { call, login, store, db } = ctx;
   const m = await login('grocery1@demo.local');
   const before = db.prepare('SELECT COUNT(*) AS n FROM products WHERE store_id=?').get(store('بقالة الأمل').id).n;
   const goodBatch = { products: Array.from({ length: 10 }, (_, i) => ({ category: 'استيراد', name: `منتج ${i}`, price_cents: 500 + i })) };
@@ -419,7 +419,7 @@ test('bulk product import: up to 500, all-or-nothing on validation failure', asy
 });
 
 test('GET /merchant/orders filters by status, is isolated per store, and includes customer contact for the call button', async () => {
-  const ctx = setup(); const { call, login } = ctx;
+  const ctx = await setup(); const { call, login } = ctx;
   const [c, m] = [await login('customer@demo.local'), await login('restaurant1@demo.local')];
   await call('POST', '/orders', { token: c, body: restaurantOrder(ctx) });
   const inbox = await call('GET', '/merchant/orders', { token: m });
@@ -432,7 +432,7 @@ test('GET /merchant/orders filters by status, is isolated per store, and include
 });
 
 test('admin: create store and merchant account; stats break down by category', async () => {
-  const ctx = setup(); const { call, login } = ctx;
+  const ctx = await setup(); const { call, login } = ctx;
   const a = await login('admin@demo.local');
   const newStore = await call('POST', '/admin/stores', { token: a, body: { name: 'خضار الوادي', category: 'greengrocer', lat: 31.90, lng: 35.20, address: 'رام الله' } });
   assert.equal(newStore.status, 201);
@@ -448,7 +448,7 @@ test('admin: create store and merchant account; stats break down by category', a
 });
 
 test('admin: malls cannot be nested and mall_id must reference an actual mall', async () => {
-  const ctx = setup(); const { call, login, store } = ctx;
+  const ctx = await setup(); const { call, login, store } = ctx;
   const a = await login('admin@demo.local');
   const mall = store('مول رام الله');
   const regularStore = store('بقالة الأمل');
@@ -462,7 +462,7 @@ test('admin: malls cannot be nested and mall_id must reference an actual mall', 
 });
 
 test('authorization isolation between customers, merchants and couriers', async () => {
-  const ctx = setup(); const { call, login, db } = ctx;
+  const ctx = await setup(); const { call, login, db } = ctx;
   db.prepare("INSERT INTO users (email,password_hash,name,phone,role) VALUES ('c2@demo.local',(SELECT password_hash FROM users WHERE id=1),'C2','+970599444555','customer')").run();
   const [c1, c2, m1, k] = [await login('customer@demo.local'), await login('c2@demo.local'), await login('restaurant1@demo.local'), await login('courier@demo.local')];
   const id = (await call('POST', '/orders', { token: c1, body: restaurantOrder(ctx) })).body.order.id;
@@ -473,7 +473,7 @@ test('authorization isolation between customers, merchants and couriers', async 
 });
 
 test('store trust badges (verified, price_match_pledge): off by default, admin-settable only, exposed in /stores and /stores/:id', async () => {
-  const ctx = setup(); const { call, login, store } = ctx;
+  const ctx = await setup(); const { call, login, store } = ctx;
   const falafelId = store('فلافل الحارة').id;
 
   const before = await call('GET', '/stores');
@@ -511,7 +511,7 @@ test('store trust badges (verified, price_match_pledge): off by default, admin-s
 });
 
 test('GET /courier/available: sorted by distance to store, penalised (excluded) once a courier has more than one open order', async () => {
-  const ctx = setup(); const { call, login, store } = ctx;
+  const ctx = await setup(); const { call, login, store } = ctx;
   const [c, mFalafel, mPizza, k] = [
     await login('customer@demo.local'), await login('restaurant1@demo.local'),
     await login('grocery1@demo.local'), await login('courier@demo.local'),
@@ -555,7 +555,7 @@ test('GET /courier/available: sorted by distance to store, penalised (excluded) 
 });
 
 test('courier location is flagged stale on the order view once updated_at is older than 2 minutes', async () => {
-  const ctx = setup(); const { call, login, db } = ctx;
+  const ctx = await setup(); const { call, login, db } = ctx;
   const [c, m, k] = [await login('customer@demo.local'), await login('restaurant1@demo.local'), await login('courier@demo.local')];
   const placed = await call('POST', '/orders', { token: c, body: restaurantOrder(ctx) });
   const id = placed.body.order.id;
@@ -614,8 +614,50 @@ test('db migration: idempotent ALTER adds dest_landmark/substitution columns to 
   }
 });
 
+test('db migration: idempotent ALTER adds stamp_goal/stamp_reward_cents (stores) and loyalty_discount_cents (orders) to a pre-existing database (Wave 3 #2)', () => {
+  const path = `/tmp/elak-migrate-test-stamps-${process.pid}-${Date.now()}.sqlite`;
+  try {
+    // simulate a database created before this wave: stores/orders exist without the new columns
+    const raw = new DatabaseSync(path);
+    raw.exec(`
+      CREATE TABLE stores (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, category TEXT, mall_id INTEGER, description TEXT,
+        city_id TEXT, lat REAL, lng REAL, address TEXT, phone TEXT, opening_hours TEXT, min_order_cents INTEGER,
+        prep_minutes INTEGER, is_open INTEGER, verified INTEGER, price_match_pledge INTEGER
+      );
+      CREATE TABLE orders (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER, store_id INTEGER, courier_id INTEGER,
+        status TEXT, payment_method TEXT, payment_status TEXT, subtotal_cents INTEGER, delivery_fee_cents INTEGER,
+        total_cents INTEGER, dest_line TEXT, dest_lat REAL, dest_lng REAL, notes TEXT, allow_substitution INTEGER,
+        substitution_notes TEXT, delivery_code TEXT, bad_delivery_code_attempts INTEGER, delivery_code_locked INTEGER,
+        failure_reason TEXT, created_at TEXT, updated_at TEXT
+      );
+      CREATE TABLE order_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER, product_id INTEGER, name TEXT, unit TEXT,
+        unit_price_cents INTEGER, quantity REAL, options_snapshot TEXT
+      );
+    `);
+    raw.close();
+
+    const db = openDb(path);
+    const storeCols = db.prepare('PRAGMA table_info(stores)').all().map((c) => c.name);
+    const orderCols = db.prepare('PRAGMA table_info(orders)').all().map((c) => c.name);
+    assert.ok(storeCols.includes('stamp_goal'));
+    assert.ok(storeCols.includes('stamp_reward_cents'));
+    assert.ok(orderCols.includes('loyalty_discount_cents'));
+    // new tables (road_reports, stamps) are created via CREATE TABLE IF NOT EXISTS, so they exist too
+    const tableNames = db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map((t) => t.name);
+    assert.ok(tableNames.includes('road_reports'));
+    assert.ok(tableNames.includes('stamps'));
+    db.close();
+    assert.doesNotThrow(() => openDb(path).close()); // re-running must not throw (ensureColumn must be idempotent)
+  } finally {
+    for (const suffix of ['', '-wal', '-shm']) fs.rmSync(path + suffix, { force: true });
+  }
+});
+
 test('dest_landmark: optional, stored, and returned in customer/merchant/courier order views', async () => {
-  const ctx = setup(); const { call, login } = ctx;
+  const ctx = await setup(); const { call, login } = ctx;
   const [c, m, k] = [await login('customer@demo.local'), await login('restaurant1@demo.local'), await login('courier@demo.local')];
   const placed = await call('POST', '/orders', { token: c, body: restaurantOrder(ctx, { dest_landmark: 'بجانب مسجد عمر، مقابل الصيدلية' }) });
   assert.equal(placed.status, 201);
@@ -638,7 +680,7 @@ test('dest_landmark: optional, stored, and returned in customer/merchant/courier
 });
 
 test('per-line substitution: merchant proposes, customer accepts -> totals recomputed atomically, stock moves original->substitute', async () => {
-  const ctx = setup(); const { call, login, store, product, db } = ctx;
+  const ctx = await setup(); const { call, login, store, product, db } = ctx;
   const t = await login('customer@demo.local');
   const mt = await login('grocery1@demo.local');
   const rice = product('بقالة الأمل', 'أرز بسمتي'); // 1200 agorot/kg
@@ -688,7 +730,7 @@ test('per-line substitution: merchant proposes, customer accepts -> totals recom
 });
 
 test('per-line substitution: reject leaves totals/stock unchanged; gated by allow_substitution, store ownership, and substitute validity', async () => {
-  const ctx = setup(); const { call, login, store, product, db } = ctx;
+  const ctx = await setup(); const { call, login, store, product, db } = ctx;
   const t = await login('customer@demo.local');
   const other = await login('restaurant1@demo.local'); // wrong store's merchant
   const mt = await login('grocery1@demo.local');
@@ -768,7 +810,7 @@ const deliverCashOrder = async (ctx, { customerToken, merchantToken, courierToke
 };
 
 test('courier cash ledger: a row is created on delivery of a cash order, scoped to the delivering courier only', async () => {
-  const ctx = setup(); const { call, login, db } = ctx;
+  const ctx = await setup(); const { call, login, db } = ctx;
   const [c, m, k] = [await login('customer@demo.local'), await login('restaurant1@demo.local'), await login('courier@demo.local')];
   await call('POST', '/courier/state', { token: k, body: { online: true, lat: 31.9040, lng: 35.2036 } });
 
@@ -797,7 +839,7 @@ test('courier cash ledger: a row is created on delivery of a cash order, scoped 
 });
 
 test('courier cash ledger: never created for a card order, nor when an order is force-delivered by an admin with no courier ever assigned', async () => {
-  const ctx = setup(); const { call, login, db, store } = ctx;
+  const ctx = await setup(); const { call, login, db, store } = ctx;
   const [c, m, k, a] = [await login('customer@demo.local'), await login('restaurant1@demo.local'), await login('courier@demo.local'), await login('admin@demo.local')];
 
   // card payments are feature-flagged off (CARD_PAYMENTS_ENABLED), so a card order can't be
@@ -825,7 +867,7 @@ test('courier cash ledger: never created for a card order, nor when an order is 
 });
 
 test('admin: GET /admin/courier-cash lists unremitted cash grouped per courier; POST .../remit marks it remitted (fully or partially)', async () => {
-  const ctx = setup(); const { call, login, db } = ctx;
+  const ctx = await setup(); const { call, login, db } = ctx;
   const [c, m, k, a] = [await login('customer@demo.local'), await login('restaurant1@demo.local'), await login('courier@demo.local'), await login('admin@demo.local')];
   await call('POST', '/courier/state', { token: k, body: { online: true, lat: 31.9040, lng: 35.2036 } });
   const courierId = db.prepare("SELECT id FROM users WHERE email='courier@demo.local'").get().id;
@@ -869,4 +911,247 @@ test('admin: GET /admin/courier-cash lists unremitted cash grouped per courier; 
 
   // remitting again is a no-op, not an error
   assert.deepEqual((await call('POST', '/admin/courier-cash/remit', { token: a, body: { courier_id: courierId } })).body, { remitted_count: 0, remitted_cents: 0 });
+});
+
+// ---------- road reports (Wave 3 #1, JWA-72) ----------
+test('domain: routeMidpoint/matchRoadReport pick the worst-case (largest extra_minutes) active report covering the route midpoint, and ignore ones that do not', () => {
+  const mid = routeMidpoint(31.9038, 35.2034, 31.9040, 35.2036);
+  assert.ok(Math.abs(mid.lat - 31.9039) < 1e-6 && Math.abs(mid.lng - 35.2035) < 1e-6);
+
+  const far = { lat: 31.5326, lng: 35.0998, radius_m: 3000, extra_minutes: 50, kind: 'closure' }; // Hebron: nowhere near the route
+  const small = { lat: mid.lat, lng: mid.lng, radius_m: 50, extra_minutes: 10, kind: 'checkpoint_delay' };
+  const big = { lat: mid.lat, lng: mid.lng, radius_m: 50, extra_minutes: 30, kind: 'power_outage' };
+  assert.equal(matchRoadReport([far], 31.9038, 35.2034, 31.9040, 35.2036), null);
+  const winner = matchRoadReport([far, small, big], 31.9038, 35.2034, 31.9040, 35.2036);
+  assert.equal(winner.kind, 'power_outage'); // worst case (30 > 10), not first-match
+  assert.equal(winner.extra_minutes, 30);
+});
+
+test('POST /road-reports: only courier/merchant/admin may report, fields are bounded per WAVE3_BRIEF, and location must be in Palestine', async () => {
+  const ctx = await setup(); const { call, login } = ctx;
+  const [c, k, m, a] = [await login('customer@demo.local'), await login('courier@demo.local'), await login('restaurant1@demo.local'), await login('admin@demo.local')];
+  const good = { city_id: 'ramallah', lat: 31.9039, lng: 35.2035, radius_m: 500, kind: 'checkpoint_delay', extra_minutes: 20, ttl_minutes: 60 };
+
+  assert.equal((await call('POST', '/road-reports', { body: good })).status, 401); // anonymous
+  assert.equal((await call('POST', '/road-reports', { token: c, body: good })).status, 403); // customer cannot report
+  assert.equal((await call('POST', '/road-reports', { token: k, body: good })).status, 201); // courier can
+  assert.equal((await call('POST', '/road-reports', { token: m, body: good })).status, 201); // merchant can
+  assert.equal((await call('POST', '/road-reports', { token: a, body: good })).status, 201); // admin can
+
+  // bounds from the brief: radius_m<=3000, extra_minutes<=90, ttl_minutes<=240, kind enum
+  assert.equal((await call('POST', '/road-reports', { token: k, body: { ...good, radius_m: 3001 } })).status, 400);
+  assert.equal((await call('POST', '/road-reports', { token: k, body: { ...good, extra_minutes: 91 } })).status, 400);
+  assert.equal((await call('POST', '/road-reports', { token: k, body: { ...good, ttl_minutes: 241 } })).status, 400);
+  assert.equal((await call('POST', '/road-reports', { token: k, body: { ...good, kind: 'traffic_jam' } })).status, 400);
+  assert.equal((await call('POST', '/road-reports', { token: k, body: { ...good, lat: 40, lng: 40 } })).status, 422); // outside Palestine
+});
+
+test('GET /road-reports only lists active (non-expired) reports; expired ones stop affecting ETA', async () => {
+  const ctx = await setup(); const { call, login, db } = ctx;
+  const k = await login('courier@demo.local');
+  const mid = routeMidpoint(31.9038, 35.2034, 31.9040, 35.2036); // between فلافل الحارة and `near`
+  const created = await call('POST', '/road-reports', { token: k, body: { city_id: 'ramallah', lat: mid.lat, lng: mid.lng, radius_m: 200, kind: 'closure', extra_minutes: 25, ttl_minutes: 60 } });
+  assert.equal(created.status, 201);
+  const reportId = created.body.road_report.id;
+
+  const active = await call('GET', '/road-reports');
+  assert.equal(active.status, 200);
+  assert.ok(active.body.road_reports.some((r) => r.id === reportId));
+
+  // simulate ttl having elapsed (no cron job in this codebase; expiry is read-time)
+  db.prepare("UPDATE road_reports SET expires_at = datetime('now', '-1 minute') WHERE id=?").run(reportId);
+  const afterExpiry = await call('GET', '/road-reports');
+  assert.ok(!afterExpiry.body.road_reports.some((r) => r.id === reportId));
+});
+
+test('DELETE /road-reports/:id is admin-only', async () => {
+  const ctx = await setup(); const { call, login } = ctx;
+  const [k, m, a] = [await login('courier@demo.local'), await login('restaurant1@demo.local'), await login('admin@demo.local')];
+  const r = await call('POST', '/road-reports', { token: k, body: { city_id: 'ramallah', lat: 31.9039, lng: 35.2035, radius_m: 200, kind: 'closure', extra_minutes: 25, ttl_minutes: 60 } });
+  const id = r.body.road_report.id;
+
+  assert.equal((await call('DELETE', `/road-reports/${id}`, { token: k })).status, 403); // reporter is not admin
+  assert.equal((await call('DELETE', `/road-reports/${id}`, { token: m })).status, 403);
+  assert.equal((await call('DELETE', `/road-reports/${id}`, { token: a })).status, 200);
+  assert.equal((await call('DELETE', `/road-reports/${id}`, { token: a })).status, 404); // already gone
+});
+
+test('GET /stores and POST /orders add extra_minutes to eta_minutes and expose eta_reason when the route midpoint is inside an active road report', async () => {
+  const ctx = await setup(); const { call, login, store } = ctx;
+  const [c, k] = [await login('customer@demo.local'), await login('courier@demo.local')];
+  const falafelId = store('فلافل الحارة').id;
+
+  const listBefore = await call('GET', `/stores?lat=${near.lat}&lng=${near.lng}`);
+  const rowBefore = listBefore.body.stores.find((s) => s.id === falafelId);
+  assert.equal(rowBefore.eta_reason, null);
+  const etaBefore = rowBefore.eta_minutes;
+
+  const mid = routeMidpoint(near.lat, near.lng, 31.9038, 35.2034);
+  await call('POST', '/road-reports', { token: k, body: { city_id: 'ramallah', lat: mid.lat, lng: mid.lng, radius_m: 100, kind: 'checkpoint_delay', extra_minutes: 18, ttl_minutes: 60 } });
+
+  const listAfter = await call('GET', `/stores?lat=${near.lat}&lng=${near.lng}`);
+  const rowAfter = listAfter.body.stores.find((s) => s.id === falafelId);
+  assert.equal(rowAfter.eta_reason, 'checkpoint_delay');
+  assert.equal(rowAfter.eta_minutes, etaBefore + 18);
+
+  const placed = await call('POST', '/orders', { token: c, body: restaurantOrder(ctx) });
+  assert.equal(placed.status, 201);
+  assert.equal(placed.body.eta_reason, 'checkpoint_delay');
+  assert.equal(placed.body.eta_minutes, etaBefore + 18);
+});
+
+// ---------- merchant-funded stamp card (Wave 3 #2, JWA-72) ----------
+test('PATCH /stores/:id validates and sets stamp_goal (3..15, nullable)/stamp_reward_cents, owner/admin only', async () => {
+  const ctx = await setup(); const { call, login, store } = ctx;
+  const [m, otherM, a] = [await login('restaurant1@demo.local'), await login('grocery1@demo.local'), await login('admin@demo.local')];
+  const id = store('فلافل الحارة').id;
+
+  assert.equal((await call('PATCH', `/stores/${id}`, { token: otherM, body: { stamp_goal: 5 } })).status, 403); // not this store's merchant
+  assert.equal((await call('PATCH', `/stores/${id}`, { token: m, body: { stamp_goal: 2 } })).status, 400); // below min 3
+  assert.equal((await call('PATCH', `/stores/${id}`, { token: m, body: { stamp_goal: 16 } })).status, 400); // above max 15
+
+  const set = await call('PATCH', `/stores/${id}`, { token: m, body: { stamp_goal: 3, stamp_reward_cents: 1000 } });
+  assert.equal(set.status, 200);
+  assert.equal(set.body.store.stamp_goal, 3);
+  assert.equal(set.body.store.stamp_reward_cents, 1000);
+
+  const cleared = await call('PATCH', `/stores/${id}`, { token: a, body: { stamp_goal: null } }); // admin can clear it too
+  assert.equal(cleared.status, 200);
+  assert.equal(cleared.body.store.stamp_goal, null);
+
+  await call('PATCH', `/stores/${id}`, { token: m, body: { stamp_goal: 3, stamp_reward_cents: 1000 } }); // restore for the next test
+});
+
+test('stamp card: count increments on delivery, GET /me/stamps reflects progress, reaching the goal discounts (capped by stamp_reward_cents) the NEXT order and resets the cycle', async () => {
+  const ctx = await setup(); const { call, login, store } = ctx;
+  const [c, m, k] = [await login('customer@demo.local'), await login('restaurant1@demo.local'), await login('courier@demo.local')];
+  const storeId = store('فلافل الحارة').id;
+  await call('PATCH', `/stores/${storeId}`, { token: m, body: { stamp_goal: 3, stamp_reward_cents: 1000 } }); // 1000 agorot = 10 ILS, goal 3 stamps
+  await call('POST', '/courier/state', { token: k, body: { online: true, lat: 31.9040, lng: 35.2036 } });
+
+  const emptyStamps = await call('GET', '/me/stamps', { token: c });
+  assert.deepEqual(emptyStamps.body.stamps, []); // nothing yet
+
+  for (let i = 0; i < 3; i++) await deliverCashOrder(ctx, { customerToken: c, merchantToken: m, courierToken: k });
+
+  const afterThree = await call('GET', '/me/stamps', { token: c });
+  const row = afterThree.body.stamps.find((s) => s.store_id === storeId);
+  assert.equal(row.count, 3);
+  assert.equal(row.stamp_goal, 3);
+
+  // 4th order: goal reached on the prior delivered order earns a discount on THIS order,
+  // capped by stamp_reward_cents (1000); فلافل سندوتش x3 = 1800 agorot subtotal, so discount = min(1000,1800) = 1000
+  const rewarded = await call('POST', '/orders', { token: c, body: restaurantOrder(ctx) });
+  assert.equal(rewarded.status, 201);
+  assert.equal(rewarded.body.order.loyalty_discount_cents, 1000);
+  assert.equal(rewarded.body.order.subtotal_cents, 1800);
+  assert.equal(rewarded.body.order.total_cents, 1800 + rewarded.body.order.delivery_fee_cents - 1000);
+
+  // cycle reset immediately on redemption, before the reward order is even delivered
+  const afterRedeem = await call('GET', '/me/stamps', { token: c });
+  assert.equal(afterRedeem.body.stamps.find((s) => s.store_id === storeId).count, 0);
+
+  // a 5th order placed right after does NOT get a second discount (cycle already consumed)
+  const notRewarded = await call('POST', '/orders', { token: c, body: restaurantOrder(ctx) });
+  assert.equal(notRewarded.body.order.loyalty_discount_cents, 0);
+});
+
+test('stamp card discount is capped by the order\'s own subtotal (cannot push total below the delivery fee)', async () => {
+  const ctx = await setup(); const { call, login, store } = ctx;
+  const [c, m, k] = [await login('customer@demo.local'), await login('restaurant1@demo.local'), await login('courier@demo.local')];
+  const storeId = store('فلافل الحارة').id;
+  await call('PATCH', `/stores/${storeId}`, { token: m, body: { stamp_goal: 3, stamp_reward_cents: 100000 } }); // reward far exceeds any order subtotal
+  await call('POST', '/courier/state', { token: k, body: { online: true, lat: 31.9040, lng: 35.2036 } });
+
+  for (let i = 0; i < 3; i++) await deliverCashOrder(ctx, { customerToken: c, merchantToken: m, courierToken: k });
+
+  const rewarded = await call('POST', '/orders', { token: c, body: restaurantOrder(ctx) }); // subtotal = 1800 agorot (3x600), above min_order_cents
+  assert.equal(rewarded.status, 201);
+  assert.equal(rewarded.body.order.subtotal_cents, 1800);
+  assert.equal(rewarded.body.order.loyalty_discount_cents, 1800); // capped at subtotal, not the configured 100000
+  assert.equal(rewarded.body.order.total_cents, rewarded.body.order.delivery_fee_cents); // subtotal fully offset, only delivery fee remains
+});
+
+// ---------- abuse review (Wave 3, JWA-75) ----------
+// Found while reviewing JWA-72 for stamp fraud: the eligibility check (read
+// stampRow, decide stampGoalReached) originally ran BEFORE `await charge(...)`,
+// which yields the event loop — a second concurrent POST /orders for the same
+// customer could in principle start, also read the not-yet-reset stamp count,
+// and also qualify, before either request's transaction committed the reset.
+// Confirmed the underlying mechanism is real with a minimal, isolated Fastify
+// route reproducing the exact same read -> await -> write shape (two
+// concurrent app.inject() calls via Promise.all DID interleave and both saw
+// the stale read there). Could NOT reproduce it end-to-end through the real
+// /orders handler under this same Promise.all+inject() harness, though:
+// added debug logging and confirmed the two injected requests run fully
+// serialized through this route's actual preHandler/hook chain (the second
+// request's eligibility read only happens after the first's COMMIT), so
+// THIS test passes identically with or without the fix below and is not a
+// reliable regression guard for the race by itself — it only pins the
+// correctness invariant (at most one reward redeemed per cycle). Fixed
+// anyway in app.js (re-verify eligibility atomically, with no intervening
+// await, right before the write) as cheap, strictly-safer defense in depth:
+// it's a few lines, cannot regress the non-concurrent path (confirmed by the
+// full suite below), and removes the theoretical opening for any future
+// change that adds a real await between the read and the commit (e.g. a
+// real payment gateway).
+test('abuse/JWA-75: firing two orders at once right after reaching the stamp goal cannot double-redeem the same reward cycle', async () => {
+  const ctx = await setup(); const { call, login, store } = ctx;
+  const [c, m, k] = [await login('customer@demo.local'), await login('restaurant1@demo.local'), await login('courier@demo.local')];
+  const storeId = store('فلافل الحارة').id;
+  await call('PATCH', `/stores/${storeId}`, { token: m, body: { stamp_goal: 3, stamp_reward_cents: 1000 } });
+  await call('POST', '/courier/state', { token: k, body: { online: true, lat: 31.9040, lng: 35.2036 } });
+
+  for (let i = 0; i < 3; i++) await deliverCashOrder(ctx, { customerToken: c, merchantToken: m, courierToken: k });
+
+  // goal reached; place two orders concurrently instead of sequentially
+  const [a, b] = await Promise.all([
+    call('POST', '/orders', { token: c, body: restaurantOrder(ctx) }),
+    call('POST', '/orders', { token: c, body: restaurantOrder(ctx) }),
+  ]);
+  assert.equal(a.status, 201); assert.equal(b.status, 201);
+  const discounts = [a.body.order.loyalty_discount_cents, b.body.order.loyalty_discount_cents];
+  assert.equal(discounts[0] + discounts[1], 1000); // exactly one reward redeemed across both orders, not two
+  assert.ok(discounts.includes(0));
+
+  const stamps = await call('GET', '/me/stamps', { token: c });
+  assert.equal(stamps.body.stamps.find((s) => s.store_id === storeId).count, 0); // reset exactly once, not left inconsistent
+});
+
+// Stamp count only moves on an authorized status transition (canTransition:
+// only courier/admin may move picked_up -> delivered) — a customer cannot
+// forge delivery to farm stamps by calling the status endpoint on their own order.
+test('abuse/JWA-75: a customer cannot self-mark their own order delivered to farm stamp progress', async () => {
+  const ctx = await setup(); const { call, login, store } = ctx;
+  const [c, m] = [await login('customer@demo.local'), await login('restaurant1@demo.local')];
+  const storeId = store('فلافل الحارة').id;
+  await call('PATCH', `/stores/${storeId}`, { token: m, body: { stamp_goal: 3, stamp_reward_cents: 1000 } });
+
+  const placed = await call('POST', '/orders', { token: c, body: restaurantOrder(ctx) });
+  const id = placed.body.order.id;
+  assert.equal((await call('POST', `/orders/${id}/status`, { token: c, body: { status: 'delivered' } })).status, 409);
+  assert.equal((await call('POST', `/orders/${id}/status`, { token: c, body: { status: 'picked_up' } })).status, 409);
+
+  const stamps = await call('GET', '/me/stamps', { token: c });
+  assert.deepEqual(stamps.body.stamps, []); // no progress recorded from the forged attempts
+});
+
+// The brief caps individual fields (radius/extra_minutes/ttl/kind) but a
+// single reporter can still post up to the rate limit every minute, each
+// covering up to 3km for up to 4 hours — this test pins that the rate limit
+// is the only throttle (no per-reporter cap on simultaneously active reports),
+// so QA_REPORT_WAVE3.md can cite an exact, verified number rather than guessing.
+test('abuse/JWA-75: POST /road-reports rate limit (10/min) is the only throttle on report volume, confirmed enforced', async () => {
+  const ctx = await setup(); const { call, login } = ctx;
+  const k = await login('courier@demo.local');
+  const body = (i) => ({ city_id: 'ramallah', lat: 31.90 + i * 0.001, lng: 35.20 + i * 0.001, radius_m: 3000, kind: 'closure', extra_minutes: 90, ttl_minutes: 240 });
+
+  const results = [];
+  for (let i = 0; i < 11; i++) results.push((await call('POST', '/road-reports', { token: k, body: body(i) })).status);
+  assert.equal(results.filter((s) => s === 201).length, 10); // exactly the documented cap got through
+  assert.equal(results[10], 429); // the 11th in the same minute is rejected
+
+  // all 10 that got through are simultaneously active, independent locations, worst-case size allowed
+  const active = await call('GET', '/road-reports');
+  assert.equal(active.body.road_reports.filter((r) => r.reporter_id === active.body.road_reports[0].reporter_id).length >= 10, true);
 });

@@ -14,6 +14,8 @@ const users: Any[] = [
   { id: 1, email: 'admin@demo.local', name: 'مدير النظام', phone: '+970599111222', role: 'admin', store_id: null },
 ];
 const orders: Any[] = [];
+const reports: Any[] = [];
+const roadFor = (lat: number, lng: number) => reports.find((r) => r.expires > Date.now() && km(lat, lng, r.lat, r.lng) * 1000 <= r.radius_m);
 const courierState: Record<number, Any> = {};
 let nextUser = 100, nextOrder = 1, nextProduct = 10000;
 
@@ -76,6 +78,12 @@ function route(method: string, fullPath: string, b: Any, u: Any): Any {
     const x = { id: nextUser++, email: String(b.email).toLowerCase(), name: b.name, phone: b.phone ?? null, role: b.role || 'customer', store_id: null, custom: true, password: b.password };
     users.push(x); return { token: 'demo-' + x.id, user: x };
   }
+  if (method === 'GET' && path === '/road-reports') return { road_reports: reports.filter((r) => r.expires > Date.now()).map(({ expires, ...x }) => x) };
+  if (method === 'POST' && path === '/road-reports') {
+    need(u, 'courier', 'merchant', 'admin'); const rep = { id: reports.length + 1, reporter_id: u.id, city_id: b.city_id, lat: b.lat, lng: b.lng, radius_m: b.radius_m, kind: b.kind, extra_minutes: b.extra_minutes, ttl_minutes: b.ttl_minutes, expires: Date.now() + b.ttl_minutes * 60000 };
+    reports.push(rep); const { expires, ...pub } = rep; return { road_report: pub };
+  }
+  if (method === 'GET' && path === '/me/stamps') { need(u, 'customer'); return { stamps: [] }; }
   if (method === 'GET' && path === '/me') { need(u); return { user: u }; }
   if (method === 'DELETE' && path === '/me') { need(u); users.splice(users.indexOf(u), 1); return { ok: true }; }
   if (method === 'POST' && path === '/reports') return { ok: true };
@@ -83,7 +91,7 @@ function route(method: string, fullPath: string, b: Any, u: Any): Any {
   if (method === 'GET' && path === '/stores') {
     const lat = q.get('lat'), lng = q.get('lng'), c = q.get('category'), mall = q.get('mall_id'), s = (q.get('search') || '').toLowerCase();
     let rows = D.stores.filter((x: Any) => (!c || x.category === c) && (!mall || String(x.mall_id) === mall) && (!s || (x.name + x.category).toLowerCase().includes(s)));
-    rows = rows.map((x: Any) => { if (!lat) return x; const k = km(+lat, +lng!, x.lat, x.lng); return { ...x, distance_km: Math.round(k * 10) / 10, eta_minutes: eta(x.prep_minutes, k), deliverable: k <= 8 }; });
+    rows = rows.map((x: Any) => { if (!lat) return x; const k = km(+lat, +lng!, x.lat, x.lng); const rr = roadFor(x.lat, x.lng); return { ...x, distance_km: Math.round(k * 10) / 10, eta_minutes: eta(x.prep_minutes, k) + (rr?.extra_minutes ?? 0), eta_reason: rr?.kind ?? null, deliverable: k <= 8 }; });
     if (lat) rows.sort((a: Any, b2: Any) => a.distance_km - b2.distance_km); return { stores: rows };
   }
   let r = m(/^\/stores\/(\d+)$/);

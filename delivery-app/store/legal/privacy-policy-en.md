@@ -76,6 +76,25 @@ self-register through public sign-up.
   collect location at all unless you grant the app permission when asked.
 - If you deny location permission, the app still works, using an address
   you type in manually.
+- **Road/checkpoint reports (couriers, merchants, and admins only)**: a
+  courier, merchant, or admin can report a nearby closure, checkpoint
+  delay, or power outage (using their current or last-known location) so
+  that other customers' delivery-time estimates reflect it instead of a
+  straight-line guess. This stores the reported coordinates, the type of
+  issue, how long it is expected to last, and **which account made the
+  report**. These reports expire automatically (at most a few hours) and
+  an admin can delete one early.
+  - **This is different from every other location use in this policy**:
+    an active report is readable by anyone who asks the server for it —
+    that lookup does not require being signed in — so, unlike your order
+    location (seen only by that order's store and courier) or your live
+    courier location (seen only by the customer you're delivering to),
+    a road/checkpoint report's coordinates and the reporting account's
+    identifier are not limited to people involved in a specific delivery.
+    We are flagging this here because it is true of the app as built
+    today, not because we consider it finished; narrowing who can see a
+    report's reporting-account identifier is an open item we track
+    internally.
 
 ### Order data
 - Items you order, the store, your delivery address (the text you enter
@@ -115,6 +134,14 @@ self-register through public sign-up.
   with a similar one when preparing your order; this is your choice at
   checkout, and we store only whether you opted in and any substitution
   note you write.
+- **Merchant-funded stamp card**: if a store turns this on, we count your
+  delivered orders at that specific store (not a lifetime total — the
+  count resets each time a reward is used) so that, once you reach the
+  number of orders that store chose as its goal, your next order there
+  automatically gets a discount or free-item credit **funded by that
+  store, not by us**. The discount actually applied to an order is
+  recorded on that order. A store that has not turned this on does not
+  track a count for you at all.
 
 ### Courier data
 - If you sign up as a courier: your live location while you are online and
@@ -173,6 +200,11 @@ profiles about you.
   with advertisers.
 - We may disclose data if required by law or to protect the safety of our
   users, in each case limited to what is necessary.
+- **Active road/checkpoint reports** (Section 2) are visible to anyone
+  using the app or querying that part of our service directly, including
+  the reporting account's identifier — see the note under "Location
+  data" above. This is the one case in this policy where location data
+  is not limited to the people involved in a specific delivery.
 
 ## 5. How long we keep your data
 

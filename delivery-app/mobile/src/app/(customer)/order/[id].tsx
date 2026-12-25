@@ -3,14 +3,17 @@ import { useEffect, useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { ApiError, Order, api, isStale, money } from '../../../lib/api';
 import { useApi } from '../../../lib/hooks';
-import { errText, useLang } from '../../../lib/i18n';
+import { errText, etaReasonText, useLang } from '../../../lib/i18n';
 import { SUPPORT_WHATSAPP_NUMBER, openWhatsAppSupport } from '../../../lib/support';
 import { Button, Card, ErrorText, Muted, Row, colors } from '../../../lib/ui';
 
 const FLOW = ['placed', 'accepted', 'preparing', 'ready', 'picked_up', 'delivered'];
 
 export default function Tracking() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  // etaReason/etaMinutes only arrive here once, forwarded from cart.tsx's POST
+  // /orders response at the moment the order was placed (GET /orders/:id never
+  // returns them — see API.md) — so this is a one-time snapshot, not live data.
+  const { id, etaReason } = useLocalSearchParams<{ id: string; etaMinutes?: string; etaReason?: string }>();
   const { data, reload } = useApi<{ order: Order }>(`/orders/${id}`, 5000); // polls every 5 s
   const { t } = useLang();
   const navigation = useNavigation();
@@ -33,6 +36,7 @@ export default function Tracking() {
     <ScrollView style={{ backgroundColor: colors.bg }} contentContainerStyle={{ padding: 16 }}>
       <Text style={{ fontSize: 22, fontWeight: '800' }}>{o.store.name} · #{o.id}</Text>
       <Text style={{ fontSize: 18, color: colors.gold, fontWeight: '800', marginVertical: 8 }}>{t('s_' + o.status)}</Text>
+      {etaReason ? <Text style={{ color: colors.gold, fontSize: 13, marginBottom: 8 }}>{etaReasonText(t, etaReason)}</Text> : null}
       {o.delivery_code ? (
         <Card style={{ borderColor: colors.gold, alignItems: 'center' }}>
           <Muted>{t('deliveryCode')}</Muted>
@@ -90,6 +94,7 @@ export default function Tracking() {
           </View>
         ))}
         <Muted>{t('delivery')}: {money(o.delivery_fee_cents)}</Muted>
+        {o.loyalty_discount_cents > 0 ? <Muted>{t('loyaltyDiscountApplied')}: -{money(o.loyalty_discount_cents)}</Muted> : null}
         <Text style={{ fontWeight: '800', marginTop: 6 }}>{t('total')}: {money(o.total_cents)}</Text>
       </Card>
       <ErrorText text={err} />

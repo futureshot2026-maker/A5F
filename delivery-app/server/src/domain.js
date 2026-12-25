@@ -66,6 +66,39 @@ export function computeTotals(lines, km) {
   return { subtotal_cents: subtotal, delivery_fee_cents: fee, total_cents: subtotal + fee };
 }
 
+// ---------- road reports (Wave 3 #1 — couriers/merchants/admin flag a
+// closure/checkpoint/outage so ETA stays honest instead of a straight-line
+// guess; research/rewan.md #10) ----------
+export const ROAD_REPORT_KINDS = ['closure', 'checkpoint_delay', 'power_outage'];
+export const MAX_ROAD_REPORT_RADIUS_M = 3000;
+export const MAX_ROAD_REPORT_EXTRA_MINUTES = 90;
+export const MAX_ROAD_REPORT_TTL_MINUTES = 240;
+
+// Midpoint of the straight-line route, used only as a cheap proxy for "does
+// this report sit on the way" — not a real routing engine (see domain.js
+// header: no I/O, and no road-graph data exists anywhere in this codebase).
+export function routeMidpoint(aLat, aLng, bLat, bLng) {
+  return { lat: (aLat + bLat) / 2, lng: (aLng + bLng) / 2 };
+}
+
+// `reports` must already be filtered to active (non-expired) ones by the
+// caller. Returns the single report whose radius covers the route midpoint
+// with the largest extra_minutes (worst case wins, not first-match), or null
+// if none apply — so ETA degrades honestly instead of picking an arbitrary hit.
+export function matchRoadReport(reports, aLat, aLng, bLat, bLng) {
+  const mid = routeMidpoint(aLat, aLng, bLat, bLng);
+  let best = null;
+  for (const r of reports) {
+    if (haversineKm(mid.lat, mid.lng, r.lat, r.lng) * 1000 > r.radius_m) continue;
+    if (!best || r.extra_minutes > best.extra_minutes) best = r;
+  }
+  return best;
+}
+
+// ---------- merchant-funded stamp card (Wave 3 #2) ----------
+export const STAMP_GOAL_MIN = 3;
+export const STAMP_GOAL_MAX = 15;
+
 // Load-aware dispatch (research/rewan.md #4): a courier already juggling more
 // than this many open (non-terminal) orders is excluded from seeing new ones,
 // so an idle courier gets first look instead of whoever happened to poll at

@@ -30,11 +30,20 @@ export type Store = {
   id: number; name: string; category: string; mall_id: number | null;
   description: string | null; city_id: string; address: string; lat: number; lng: number; phone: string | null;
   min_order_cents: number; prep_minutes: number; is_open: number; opening_hours: Record<string, [string, string]> | null;
-  distance_km?: number; eta_minutes?: number; deliverable?: boolean;
+  distance_km?: number; eta_minutes?: number;
+  // Wave 3 (JWA-72/JWA-73): honest road-report-driven delay, present only when
+  // lat/lng were sent (GET /stores) and a matching active road_report exists.
+  // Raw server slug (e.g. "checkpoint_delay"), never a fabricated/estimated value.
+  eta_reason?: string | null;
+  deliverable?: boolean;
   // Admin-settable only (no merchant-facing endpoint sets these) — render exactly
   // as returned by the API, never inferred/assumed client-side. Optional because
   // the server may not send them yet for every store.
   verified?: 0 | 1; price_match_pledge?: 0 | 1;
+  // Wave 3 (JWA-72/JWA-74): merchant-funded stamp card. stamp_goal null/undefined
+  // means the store has no stamp card; stamp_reward_cents caps the
+  // loyalty_discount_cents the free/discounted order can credit.
+  stamp_goal?: number | null; stamp_reward_cents?: number | null;
 };
 export type ProductOptionChoice = { id: number; label: string; price_delta_cents: number };
 export type ProductOptionGroup = { id: number; name: string; min_choices: number; max_choices: number; choices: ProductOptionChoice[] };
@@ -73,7 +82,13 @@ export type Order = {
   store: { id: number; name: string; address: string; lat: number; lng: number; category: string };
   courier: { name: string; phone: string | null; location: { lat: number; lng: number; updated_at: string } | null } | null;
   delivery_code: string | null; allow_substitution: 0 | 1; substitution_notes: string | null;
+  // Wave 3 (JWA-72/JWA-73): always present (0 when no stamp-card reward was redeemed
+  // on this order) — see API.md "Order.loyalty_discount_cents ... always present".
+  loyalty_discount_cents: number;
 };
+// GET /me/stamps (Wave 3, JWA-72/JWA-73): per-store stamp-card progress for the
+// logged-in customer. Only stores with a stamp_goal configured ever appear here.
+export type StampProgress = { store_id: number; store_name: string; count: number; stamp_goal: number; stamp_reward_cents: number };
 // GET /courier/cash (Wave 2, JWA-68): a courier's own unremitted cash-on-delivery
 // balance, scoped server-side to their own delivered orders.
 export type CourierCashEntry = { id: number; order_id: number; amount_cents: number; collected_at: string };

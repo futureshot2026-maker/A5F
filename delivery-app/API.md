@@ -1,6 +1,6 @@
 # Elak (إلك) v2 API contract — `server/`
 
-**Status: implemented and tested (`server/npm test`, 45/45 green as of 2026-12-25).** This file was originally
+**Status: implemented and tested (`server/npm test`, 54/54 green as of 2026-12-25).** This file was originally
 written before the server code (per JWA-46) so Mobile v2 (JWA-47 customer, JWA-48 merchant/courier) could start in
 parallel; it has since been reconciled against the actual, tested implementation — a handful of error-code names and
 one field exposure changed during implementation (see `TEAM_LOG.md` for the JWA-46 completion entry). This revision
@@ -12,6 +12,12 @@ reflects real server behavior, not the original draft.
 > [Courier cash ledger](#courier-cash-ledger-wave-2) below. As of this writing JWA-68's board status was still
 > `in_progress` while the code itself was already merged and green; re-verify with
 > `grep -n "courier_cash\|substitution_state\|dest_landmark" server/src/app.js` if anything here looks stale.
+
+> **Wave 3 #1/#2 (JWA-72) is now reflected below.** Road reports (`road_reports` table, honest `eta_reason` on
+> store listing/order creation) and the merchant-funded stamp card (`stamps` table, `stores.stamp_goal` /
+> `stamp_reward_cents`, `orders.loyalty_discount_cents`) — see [Road reports](#road-reports-wave-3) and
+> [Stamp card](#stamp-card-wave-3) below. Re-verify with `grep -n "road_reports\|stamps\|stamp_goal" server/src/app.js`
+> if anything here looks stale.
 
 Base rules unchanged from v1 (see `SPEC_PALESTINE.md`): JWT bearer auth (`Authorization: Bearer <token>`), all money
 is **integer ILS agorot** (1/100 ₪) in `*_cents` fields, Arabic/English demo data, Palestinian phone format
@@ -62,8 +68,10 @@ is 1 for `pharmacy`, `electronics`, `mobile_shop`. `allows_substitution` is 1 fo
 
 `GET /stores?category=&lat=&lng=&search=&mall_id=`
 - `category`: filter by category slug.
-- `lat`,`lng`: when given, every store gets `distance_km`, `eta_minutes`, `deliverable` (≤ `MAX_DELIVERY_KM` = 8 km),
-  and the list is sorted by distance.
+- `lat`,`lng`: when given, every store gets `distance_km`, `eta_minutes`, `eta_reason`, `deliverable`
+  (≤ `MAX_DELIVERY_KM` = 8 km), and the list is sorted by distance. `eta_minutes` already includes any active
+  [road report](#road-reports-wave-3)'s `extra_minutes`; `eta_reason` is the matching report's `kind` (e.g.
+  `"checkpoint_delay"`) or `null` — see that section for how the match is computed.
 - `search`: case-insensitive substring match on store name.
 - `mall_id`: **required to see a mall's children.** By default (no `mall_id`), the listing excludes any store whose
   `mall_id` is set — a mall's child stores only appear when you explicitly pass `?mall_id=<mall's id>`. This mirrors
@@ -76,8 +84,9 @@ type Store = {
   min_order_cents: number; prep_minutes: number; is_open: 0 | 1;
   mall_id: number | null; phone: string | null;
   opening_hours: Record<string, [string, string]> | null; // parsed JSON, e.g. {"sun":["09:00","22:00"]}
+  stamp_goal: number | null; stamp_reward_cents: number; // see Stamp card (Wave 3) below
   // present only when lat/lng were supplied:
-  distance_km?: number; eta_minutes?: number; deliverable?: boolean;
+  distance_km?: number; eta_minutes?: number; eta_reason?: string | null; deliverable?: boolean;
 };
 ```
 
@@ -153,23 +162,35 @@ Validation order (first failing rule wins):
     `round(unit_price_cents * quantity)`. **Prices and option deltas are always read from the database — client-sent
     prices are ignored.**
 13. `subtotal_cents` (sum of line totals) ≥ store `min_order_cents` → else 422 `below_minimum_order`.
-14. Category `cod_limit_cents` enforced **regardless of `payment_method`** (card is off by default, so in practice
-    this applies to every order): if `total_cents` exceeds it → 422 `cod_limit_exceeded` (`cod_limit_cents`, plus
-    an Arabic `message` telling the customer to visit/call the store).
-15. Payment charge (`payments.js`, unchanged: cash always succeeds, card gated by `CARD_PAYMENTS_ENABLED`).
-16. **Atomic stock decrement + insert, one transaction**: inside a single `BEGIN`/`COMMIT`, for each line whose
+14. **Stamp card reward (Wave 3 #2)**, applied right here, before the COD check: if the store has a `stamp_goal`
+    and the customer's `stamps.count` for this store is already `>= stamp_goal` (reached on a *prior* delivered
+    order — see [Stamp card](#stamp-card-wave-3)), a discount of `min(store.stamp_reward_cents, subtotal_cents)`
+    is subtracted from `total_cents` and recorded as `loyalty_discount_cents` on the order; the customer's
+    `stamps.count` is reset to 0 atomically with order creation (the reward is consumed by this order, not
+    re-applied to the next one).
+15. Category `cod_limit_cents` enforced **regardless of `payment_method`** (card is off by default, so in practice
+    this applies to every order): if the **post-discount** `total_cents` exceeds it → 422 `cod_limit_exceeded`
+    (`cod_limit_cents`, plus an Arabic `message` telling the customer to visit/call the store).
+16. Payment charge (`payments.js`, unchanged: cash always succeeds, card gated by `CARD_PAYMENTS_ENABLED`) — charged
+    on the post-discount `total_cents`.
+17. **Atomic stock decrement + insert, one transaction**: inside a single `BEGIN`/`COMMIT`, for each line whose
     product has a non-null `stock_qty`, the server re-reads the current `stock_qty` and either decrements it or
     throws (rolling back the *whole* order) if the now-current quantity is insufficient — returning 409
     `out_of_stock` (`product_id`). The DB driver (`node:sqlite` `DatabaseSync`) is synchronous and this loop has no
     `await` inside it, so no other request's transaction can interleave between the re-check and the decrement —
     two concurrent orders racing for the last unit cannot both succeed (covered by a dedicated concurrent-request
     test in `test/api.test.js`).
-17. A 4-digit `delivery_code` (string, zero-padded, e.g. `"0493"`) is generated server-side only for categories with
+18. A 4-digit `delivery_code` (string, zero-padded, e.g. `"0493"`) is generated server-side only for categories with
     `requires_delivery_code = 1` (`null` otherwise — see the restaurant example above) and stored. It is only ever
     included in the response/`GET` for the **customer who placed the order** or an **admin** — courier and merchant
     views of the same order omit the field entirely (`undefined`, i.e. absent from the JSON).
 
-Response: `201 { order: Order, eta_minutes: number }`. `Order.items[]` include the chosen-options snapshot under
+Response: `201 { order: Order, eta_minutes: number, eta_reason: string | null }`. `eta_minutes`/`eta_reason` are
+computed the same way as `GET /stores` (see [Road reports](#road-reports-wave-3)) using the order's own
+`address`/store coordinates — they are **not** stored on the order row, so a later active/expired report never
+retroactively changes a past order's recorded `delivery_fee_cents`/`total_cents`, only this one-shot response.
+`Order.loyalty_discount_cents` (integer, `0` when no reward was redeemed) is always present on every `Order` view.
+`Order.items[]` include the chosen-options snapshot under
 **`options_snapshot`** (not `options` — an earlier draft of this file used that name):
 `options_snapshot: [{option_id, option_name, choice_id, label, price_delta_cents}]`, plus `unit` at order time,
 independent of later product edits.
@@ -253,8 +274,11 @@ transition — unchanged mechanism from v1's state machine, `domain.js` `TRANSIT
 
 ## Merchant (role `merchant`, own store only — `users.store_id`; `admin` can act on any store)
 
-- `PATCH /stores/:id` — `{ is_open?, prep_minutes?, opening_hours?, phone? }`. `opening_hours` is stored as JSON
-  text, shape is the client's choice (documented above as `Record<string,[string,string]>` for the demo seed).
+- `PATCH /stores/:id` — `{ is_open?, prep_minutes?, opening_hours?, phone?, stamp_goal?, stamp_reward_cents? }`.
+  `opening_hours` is stored as JSON text, shape is the client's choice (documented above as
+  `Record<string,[string,string]>` for the demo seed). `stamp_goal`: integer 3–15, or explicit `null` to disable
+  the stamp card entirely — see [Stamp card](#stamp-card-wave-3). `stamp_reward_cents`: integer ≥ 0 (no upper
+  business rule beyond the generic money-field bound), defaults to `0` until set.
 - `POST /stores/:id/products` — create a product. Body is the `Product` shape minus `id`/`store_id`, plus optional
   `options: { name, min_choices, max_choices, choices: { label, price_delta_cents }[] }[]`. Target store is a
   mall → 422 `mall_cannot_have_products` (malls are containers, not sellers).
@@ -307,6 +331,83 @@ with their full outstanding list, for an admin's cash-collection screen.
 - On success, matching rows get `remitted_at = now()` and `remitted_by_admin = <admin's user id>`. Response:
   `{ remitted_count: number, remitted_cents: number }` (both `0` if the courier had nothing outstanding).
 
+## Road reports (Wave 3)
+
+Courier/merchant/admin-reported closures, checkpoint delays, or power outages near a location, so ETA degrades
+honestly instead of a straight-line guess (research/rewan.md #10 — no road-graph/routing engine exists in this
+codebase; this is a cheap, explicitly-approximate substitute, not a replacement for one). Self-expiring: there is
+no cron job anywhere in this codebase, so "active" is computed as `expires_at > now()` at **read time**, every time.
+
+`POST /road-reports` (auth: `courier`, `merchant`, or `admin` — **not** `customer`; rate-limited 10/min/IP)
+```ts
+{
+  city_id: string;                 // free text, same convention as stores.city_id (not FK-checked)
+  lat: number; lng: number;        // must be inside Palestine → else 422 location_outside_palestine
+  radius_m: number;                // 1..3000
+  kind: 'closure' | 'checkpoint_delay' | 'power_outage';
+  extra_minutes: number;           // 1..90, added to eta_minutes for any route whose midpoint falls in radius_m
+  ttl_minutes: number;             // 1..240; expires_at = now() + ttl_minutes, computed server-side
+}
+```
+Response: `201 { road_report: RoadReport }` where `RoadReport` is the row as stored (`id, reporter_id, city_id,
+lat, lng, radius_m, kind, extra_minutes, ttl_minutes, expires_at, created_at`).
+
+`GET /road-reports?city_id=` (public, no auth) → `{ road_reports: RoadReport[] }` — only **active**
+(non-expired) reports, optionally filtered to one `city_id`.
+
+`DELETE /road-reports/:id` (auth: `admin` only — not even the original reporter) → `{ ok: true }` or 404
+`not_found` if already gone/never existed.
+
+**How the match works** (`domain.js` `matchRoadReport`/`routeMidpoint`, pure + unit-tested): for a given
+customer-location ↔ store-location pair, compute the straight-line midpoint (simple lat/lng average — not a real
+route), then haversine-check it against every active report's `(lat, lng, radius_m)` circle. If more than one
+report covers the midpoint, the one with the **largest `extra_minutes` wins** (worst case, not first-match or
+most-recent) — this is used in two places, identically:
+- `GET /stores?lat=&lng=` — each store's `eta_minutes` already includes the match's `extra_minutes`;
+  `eta_reason` is the match's `kind` string or `null`.
+- `POST /orders` response — same computation using the order's own `address` vs. the store, returned as
+  top-level `eta_minutes`/`eta_reason` (not persisted on the order row — see the `POST /orders` note above).
+
+`eta_reason` is returned as the raw `kind` slug (e.g. `"checkpoint_delay"`), not a localized string — same
+convention as `store.category`/`store_categories.slug` elsewhere in this API. Client-side i18n (e.g. "تأخير بسبب
+حاجز") is a mobile concern, not a server one.
+
+Abuse note (fake reports, ETA manipulation): this implementation ships only the mechanism described in
+`WAVE3_BRIEF.md` (role restriction, bounded fields, rate limit, admin delete, read-time expiry). It does **not**
+add report-count thresholds, reputation, or auto-moderation — see `QA_REPORT_WAVE3.md` (Dany) for the abuse
+review of this diff.
+
+Privacy note: `GET /road-reports` is unauthenticated and returns `reporter_id` as stored — i.e. the reporting
+courier/merchant/admin's account id is visible to anyone who calls this endpoint, not just to Elak or to the
+customer whose ETA it affects. This is now disclosed in `store/legal/privacy-policy-{en,ar}.md` (Location data
+section) as a known, flagged gap rather than something narrowed server-side; see `QA_REPORT_WAVE3.md` (Dany) for
+whether this should be tightened (e.g. omitting `reporter_id` from the public response) before this ships beyond
+a draft/demo stage.
+
+## Stamp card (Wave 3)
+
+Merchant-funded loyalty program, opt-in per store via two new nullable/defaulted `stores` columns:
+`stamp_goal` (integer, 3–15, `null` = feature off for this store) and `stamp_reward_cents` (integer ≥ 0, default
+`0`). Set via `PATCH /stores/:id` (see Merchant section above). A `stamps` row (`customer_id`, `store_id`,
+`count`, `updated_at`) tracks a customer's **current cycle** progress at one store — it is not a lifetime total;
+it resets to `0` every time a reward is redeemed.
+
+- **Earning a stamp**: `POST /orders/:id/status` with `status: 'delivered'` — for **any** store that has a
+  `stamp_goal` set, `stamps.count` for that `(customer_id, store_id)` pair is incremented by 1 (upsert). This
+  happens regardless of `payment_method` and regardless of whether the transition was performed by the courier
+  or an admin.
+- **Redeeming the reward**: checked at the **start** of the *next* `POST /orders` for that store (see the
+  numbered validation list above) — if `stamps.count >= stores.stamp_goal`, that order's `total_cents` is
+  discounted by `min(stores.stamp_reward_cents, subtotal_cents)` (never pushes the order below its own delivery
+  fee), recorded on the order as `loyalty_discount_cents`, and `stamps.count` is reset to `0` atomically with the
+  order insert — so the reward applies to exactly one order, not every order from then on.
+- A `stamp_reward_cents` of `0` (goal set, reward never configured) still consumes the cycle on redemption (reset
+  to `0`) with a `loyalty_discount_cents` of `0` — this is intentional: the merchant may be fulfilling the reward
+  as a physical free item tracked outside the app, not a monetary discount.
+
+`GET /me/stamps` (auth: customer) → `{ stamps: { store_id, store_name, count, stamp_goal, stamp_reward_cents }[]
+}` — every store the customer has any stamp history with, ordered by store name.
+
 ## Admin (role `admin`)
 
 - `POST /admin/stores` — create a store or a mall. Body: `Store` shape minus `id`, plus `category` (must be a known
@@ -327,6 +428,7 @@ In addition to the existing `/auth/register`, `/auth/login` (10/min), `/reports`
 - `POST /orders`: 20/min per IP.
 - All `/courier/*` routes (`state`, `available`, `orders/:id/claim`, `location`): 60/min per IP (courier apps poll
   frequently; this is generous headroom over normal polling intervals, not a tight budget).
+- `POST /road-reports`: 10/min per IP (Wave 3).
 
 ## Error code reference (new/changed in v2)
 
@@ -343,6 +445,10 @@ Wave 2 additions: `substitution_not_allowed`, `invalid_order_status`, `item_not_
 `substitute_same_as_original`, `invalid_substitute_product`, `substitute_unavailable`, `no_pending_proposal`
 (per-line substitution, see above); `courier_not_found`, `not_outstanding_for_courier` (courier cash ledger,
 see above).
+
+Wave 3 additions: `location_outside_palestine` (`POST /road-reports`, see above). The stamp card reuses existing
+codes only (`below_minimum_order`, `cod_limit_exceeded`, `validation` for out-of-range `stamp_goal`) — no new
+error codes.
 
 Note: `invalid_item`/`item_unavailable` keep their v1 names even though the underlying table is now `products` (see
 the rename-summary note above) — don't rename them client-side to `invalid_product`/`product_unavailable`, an

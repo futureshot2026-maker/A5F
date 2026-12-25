@@ -141,3 +141,33 @@ Additions that apply now that v2 has shipped:
 - Alcohol/tobacco: no declaration needed unless
   `store/compliance/licensing-checklist-en.md` §6 is ever resolved to
   "yes" for some store — not assumed here.
+
+---
+
+## Wave 3 — road reports & stamp card (JWA-72)
+
+**Built and shipped as of 2026-12-25** (`server/src/app.js`/`db.js`/
+`domain.js`, 54/54 tests passing — see `TEAM_LOG.md`'s JWA-72 entry).
+
+- **Location (courier/merchant/admin road reports)**: couriers,
+  merchants, and admins can now submit a one-tap report of a nearby
+  closure/checkpoint delay/power outage, which stores the reporter's
+  precise location at the time of the report. This is still "Location —
+  Precise Location, linked to identity, App functionality" — no new data
+  *type* — but note for whoever answers the "shared with third parties"
+  question: `GET /road-reports` requires no sign-in at all, so this
+  specific location data (plus the reporting account's internal id) is
+  retrievable by anyone who calls the endpoint, not only by other users
+  of the app through its UI. Apple's form is about what the data *is* and
+  who it's shared with, not about authentication mechanics, so this
+  likely does not change the Location answer itself — flagging it here so
+  whoever reviews this before submission can judge whether it's worth a
+  note in the "data shared with third parties" free-text, since it is a
+  materially different access pattern from every other location use in
+  this app. See `store/legal/privacy-policy-en.md`'s "Location data"
+  section (Wave 3) for the full, plain-language disclosure of this.
+- **Stamp card / loyalty discount**: no new Apple data-type declaration —
+  this is the same "Order" data (which store, how many delivered orders)
+  already declared, just counted and discounted automatically. The
+  discount amount is store-funded, not a payment-provider interaction, so
+  it does not touch the Financial Info answer above.

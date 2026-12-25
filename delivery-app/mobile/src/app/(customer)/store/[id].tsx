@@ -1,10 +1,10 @@
 import { useLocalSearchParams, useNavigation } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Alert, Modal, ScrollView, SectionList, Text, View } from 'react-native';
-import { OrderItemOption, Product, ProductOptionGroup, ProductUnit, StoreDetail, money } from '../../../lib/api';
+import { OrderItemOption, Product, ProductOptionGroup, ProductUnit, StampProgress, StoreDetail, money } from '../../../lib/api';
 import { useCart } from '../../../lib/cart';
 import { useApi, useCategories } from '../../../lib/hooks';
-import { errText, useLang } from '../../../lib/i18n';
+import { errText, etaReasonText, useLang } from '../../../lib/i18n';
 import { Badge, Button, Card, Chip, GlyphBadge, Muted, Row, Stepper, colors } from '../../../lib/ui';
 
 // API.md quantity rules: kg/l order fractionally in 0.5 steps (max 50); piece is
@@ -16,7 +16,11 @@ const bulkStep = (unit: ProductUnit) => (unit === 'kg' || unit === 'l' ? 0.5 : 5
 const bulkMax = (unit: ProductUnit) => (unit === 'kg' || unit === 'l' ? 50 : unit === 'piece' ? 20 : 20000);
 
 export default function StoreScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  // etaMinutes/etaReason are forwarded from the store list/category screen's
+  // GET /stores?lat=&lng= call (the only endpoint that computes them) — GET
+  // /stores/:id itself takes no lat/lng, so this page has no way to compute its
+  // own eta_reason and relies on whatever the customer already saw on the list.
+  const { id, etaReason } = useLocalSearchParams<{ id: string; etaMinutes?: string; etaReason?: string }>();
   const { data, error } = useApi<StoreDetail>(`/stores/${id}`);
   const cart = useCart();
   const categories = useCategories();
@@ -28,8 +32,14 @@ export default function StoreScreen() {
 
   useEffect(() => { navigation.setOptions({ title: data?.store.name ?? '' }); }, [navigation, data?.store.name]);
 
+  // GET /me/stamps (Wave 3): only this store's entry is needed here, but the
+  // endpoint has no per-store filter, so we fetch the full list and look up ours.
+  const stampsPath = data?.store.stamp_goal != null ? '/me/stamps' : null;
+  const { data: stampsData } = useApi<{ stamps: StampProgress[] }>(stampsPath);
+
   if (error) return <Text style={{ padding: 16, color: colors.danger }}>{errText(t, error)}</Text>;
   if (!data) return null;
+  const myStamps = stampsData?.stamps.find((s) => s.store_id === data.store.id);
 
   // GET /stores/:id embeds category_info on the store (app.js). Fall back to the cached
   // /categories list (keyed by the store's category slug) anyway, so substitution/COD-limit/age
@@ -91,6 +101,18 @@ export default function StoreScreen() {
         </View>
       </Row>
       {storeClosed && <Text style={{ color: colors.danger, marginTop: 6 }}>{t('closed')}</Text>}
+      {etaReason ? <Text style={{ color: colors.gold, fontSize: 13, marginTop: 6 }}>{etaReasonText(t, etaReason)}</Text> : null}
+      {data.store.stamp_goal != null ? (
+        <Card style={{ borderColor: colors.gold }}>
+          <Text style={{ fontWeight: '700' }}>{t('stampCardTitle')}</Text>
+          <Text style={{ marginTop: 4 }}>{t('stampProgressCount').replace('{count}', String(myStamps?.count ?? 0)).replace('{goal}', String(data.store.stamp_goal))}</Text>
+          {(myStamps?.count ?? 0) >= data.store.stamp_goal ? (
+            <Text style={{ color: colors.ok, fontWeight: '700', marginTop: 4 }}>{t('stampProgressReached')}</Text>
+          ) : (
+            <Muted>{t('stampProgressReward').replace('{goal}', String(data.store.stamp_goal)).replace('{reward}', money(data.store.stamp_reward_cents ?? 0))}</Muted>
+          )}
+        </Card>
+      ) : null}
       <SectionList
         sections={sections}
         keyExtractor={(p) => String(p.id)}

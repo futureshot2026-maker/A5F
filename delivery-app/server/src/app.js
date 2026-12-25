@@ -5,7 +5,7 @@ import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { openDb } from './db.js';
-import { canTransition, haversineKm, MAX_DELIVERY_KM, computeTotals, etaMinutes, isValidQuantity, generateDeliveryCode, MAX_DELIVERY_CODE_ATTEMPTS, MAX_ACTIVE_ORDERS_PER_COURIER, isLocationStale } from './domain.js';
+import { canTransition, haversineKm, MAX_DELIVERY_KM, computeTotals, etaMinutes, isValidQuantity, generateDeliveryCode, MAX_DELIVERY_CODE_ATTEMPTS, MAX_ACTIVE_ORDERS_PER_COURIER, isLocationStale, matchRoadReport, ROAD_REPORT_KINDS, MAX_ROAD_REPORT_RADIUS_M, MAX_ROAD_REPORT_EXTRA_MINUTES, MAX_ROAD_REPORT_TTL_MINUTES, STAMP_GOAL_MIN, STAMP_GOAL_MAX } from './domain.js';
 import { charge } from './payments.js';
 import { CITIES, isInPalestine, isPalestinianPhone } from './palestine.js';
 
@@ -27,14 +27,21 @@ const productCreateSchema = z.object({
   brand: z.string().max(60).optional(),
 });
 
-export function buildApp({ db = openDb(), jwtSecret = process.env.JWT_SECRET } = {}) {
+export async function buildApp({ db = openDb(), jwtSecret = process.env.JWT_SECRET } = {}) {
   if (!jwtSecret) {
     if (process.env.NODE_ENV === 'production') throw new Error('JWT_SECRET is required in production');
     jwtSecret = 'dev-only-secret-change-me';
   }
   const app = Fastify({ logger: false });
   app.register(cors, { origin: process.env.CORS_ORIGIN ? process.env.CORS_ORIGIN.split(',') : true });
-  app.register(rateLimit, { global: false });
+  // MUST be awaited before any route is declared below: @fastify/rate-limit
+  // attaches its per-route throttle via an `onRoute` hook that only applies
+  // to routes declared AFTER the hook exists. Fastify's `.register()` just
+  // queues the plugin for later (not synchronously run), so every
+  // `config: { rateLimit: {...} }` below was silently a no-op until this
+  // `await` was added (found during the JWA-75 Wave 3 abuse review — see
+  // QA_REPORT_WAVE3.md: all 11 requests in the repro got 201, none 429).
+  await app.register(rateLimit, { global: false });
 
   const sign = (u) => jwt.sign({ sub: u.id, role: u.role }, jwtSecret, { expiresIn: '7d' });
   // is_deleted=0 so a token issued before account deletion stops working immediately
@@ -138,6 +145,40 @@ export function buildApp({ db = openDb(), jwtSecret = process.env.JWT_SECRET } =
     return reply.code(201).send({ report: db.prepare('SELECT * FROM reports WHERE id=?').get(Number(r.lastInsertRowid)) });
   });
 
+  // ---------- road reports (Wave 3 #1: couriers/merchants/admin flag a
+  // closure/checkpoint-delay/outage so ETA stays honest instead of a
+  // straight-line guess; research/rewan.md #10) ----------
+  const activeRoadReports = () => db.prepare("SELECT * FROM road_reports WHERE expires_at > datetime('now')").all();
+  const roadReportSchema = z.object({
+    city_id: z.string().min(1).max(40),
+    lat: z.number().min(-90).max(90),
+    lng: z.number().min(-180).max(180),
+    radius_m: z.number().int().min(1).max(MAX_ROAD_REPORT_RADIUS_M),
+    kind: z.enum(ROAD_REPORT_KINDS),
+    extra_minutes: z.number().int().min(1).max(MAX_ROAD_REPORT_EXTRA_MINUTES),
+    ttl_minutes: z.number().int().min(1).max(MAX_ROAD_REPORT_TTL_MINUTES),
+  });
+  app.post('/road-reports', { preHandler: auth('courier', 'merchant', 'admin'), config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req, reply) => {
+    const b = roadReportSchema.parse(req.body);
+    if (!isInPalestine(b.lat, b.lng)) return reply.code(422).send({ error: 'location_outside_palestine' });
+    const r = db.prepare(`INSERT INTO road_reports (reporter_id,city_id,lat,lng,radius_m,kind,extra_minutes,ttl_minutes,expires_at)
+      VALUES (?,?,?,?,?,?,?,?,datetime('now',?))`)
+      .run(req.user.id, b.city_id, b.lat, b.lng, b.radius_m, b.kind, b.extra_minutes, b.ttl_minutes, `+${b.ttl_minutes} minutes`);
+    return reply.code(201).send({ road_report: db.prepare('SELECT * FROM road_reports WHERE id=?').get(Number(r.lastInsertRowid)) });
+  });
+  app.get('/road-reports', async (req) => {
+    const q = z.object({ city_id: z.string().max(40).optional() }).parse(req.query);
+    let rows = activeRoadReports();
+    if (q.city_id) rows = rows.filter((r) => r.city_id === q.city_id);
+    return { road_reports: rows };
+  });
+  app.delete('/road-reports/:id', { preHandler: auth('admin') }, async (req, reply) => {
+    const id = z.coerce.number().int().parse(req.params.id);
+    const r = db.prepare('DELETE FROM road_reports WHERE id=?').run(id);
+    if (r.changes === 0) return reply.code(404).send({ error: 'not_found' });
+    return { ok: true };
+  });
+
   // ---------- stores (public) ----------
   const withOptions = (p) => ({
     ...p,
@@ -155,10 +196,19 @@ export function buildApp({ db = openDb(), jwtSecret = process.env.JWT_SECRET } =
     rows = q.mall_id != null ? rows.filter((s) => s.mall_id === q.mall_id) : rows.filter((s) => s.mall_id == null);
     if (q.category) rows = rows.filter((s) => s.category === q.category);
     if (q.search) rows = rows.filter((s) => s.name.toLowerCase().includes(q.search.toLowerCase()));
+    const reports = q.lat != null && q.lng != null ? activeRoadReports() : [];
     rows = rows.map((s) => {
       if (q.lat == null || q.lng == null) return s;
       const km = haversineKm(q.lat, q.lng, s.lat, s.lng);
-      return { ...s, distance_km: Math.round(km * 10) / 10, eta_minutes: etaMinutes(s.prep_minutes, km), deliverable: s.category !== 'mall' && km <= MAX_DELIVERY_KM };
+      // simple haversine check against the route midpoint — no real routing
+      // engine exists here, so this is honest "best effort", not precise ETA.
+      const match = matchRoadReport(reports, q.lat, q.lng, s.lat, s.lng);
+      return {
+        ...s, distance_km: Math.round(km * 10) / 10,
+        eta_minutes: etaMinutes(s.prep_minutes, km) + (match?.extra_minutes ?? 0),
+        eta_reason: match?.kind ?? null,
+        deliverable: s.category !== 'mall' && km <= MAX_DELIVERY_KM,
+      };
     });
     if (q.lat != null) rows.sort((a, b) => a.distance_km - b.distance_km);
     return { stores: rows };
@@ -193,6 +243,10 @@ export function buildApp({ db = openDb(), jwtSecret = process.env.JWT_SECRET } =
     const b = z.object({
       is_open: z.boolean().optional(), prep_minutes: z.number().int().min(0).max(180).optional(),
       opening_hours: z.string().max(1000).optional(), phone: phoneSchema.optional(),
+      // Wave 3 #2: merchant-funded stamp card. null clears/disables it; a
+      // number re-enables/changes it, always within STAMP_GOAL_MIN..MAX.
+      stamp_goal: z.number().int().min(STAMP_GOAL_MIN).max(STAMP_GOAL_MAX).nullable().optional(),
+      stamp_reward_cents: z.number().int().min(0).max(100000000).optional(),
     }).parse(req.body);
     const sets = [], vals = [];
     for (const [k, v] of Object.entries(b)) { sets.push(`${k}=?`); vals.push(typeof v === 'boolean' ? (v ? 1 : 0) : v); }
@@ -267,6 +321,12 @@ export function buildApp({ db = openDb(), jwtSecret = process.env.JWT_SECRET } =
     const r = db.prepare('INSERT INTO addresses (user_id,label,line,lat,lng) VALUES (?,?,?,?,?)').run(req.user.id, b.label, b.line, b.lat, b.lng);
     return reply.code(201).send({ address: db.prepare('SELECT * FROM addresses WHERE id=?').get(Number(r.lastInsertRowid)) });
   });
+
+  // ---------- stamp card (Wave 3 #2) ----------
+  app.get('/me/stamps', { preHandler: auth('customer') }, async (req) => ({
+    stamps: db.prepare(`SELECT st.store_id, s.name AS store_name, st.count, s.stamp_goal, s.stamp_reward_cents
+      FROM stamps st JOIN stores s ON s.id = st.store_id WHERE st.customer_id=? ORDER BY s.name`).all(req.user.id),
+  }));
 
   // ---------- orders ----------
   const orderView = (o, req) => {
@@ -364,6 +424,19 @@ export function buildApp({ db = openDb(), jwtSecret = process.env.JWT_SECRET } =
 
     const totals = computeTotals(lines, km);
     if (totals.subtotal_cents < store.min_order_cents) return reply.code(422).send({ error: 'below_minimum_order', min_order_cents: store.min_order_cents });
+
+    // Wave 3 #2: stamp card reward. Goal reached on a PRIOR delivered order
+    // (count incremented in POST /orders/:id/status) earns a discount on
+    // THIS order, capped so it can never exceed this order's own subtotal
+    // (no negative totals) — the cycle resets only once actually redeemed,
+    // in the transaction below.
+    const stampRow = store.stamp_goal != null
+      ? db.prepare('SELECT count FROM stamps WHERE customer_id=? AND store_id=?').get(req.user.id, store.id)
+      : null;
+    const stampGoalReached = Boolean(stampRow && stampRow.count >= store.stamp_goal);
+    const loyaltyDiscountCents = stampGoalReached ? Math.min(store.stamp_reward_cents ?? 0, totals.subtotal_cents) : 0;
+    totals.total_cents -= loyaltyDiscountCents;
+
     if (cat.cod_limit_cents != null && totals.total_cents > cat.cod_limit_cents) {
       // card is OFF by default, so this is effectively "refused online" for every payment method
       return reply.code(422).send({ error: 'cod_limit_exceeded', cod_limit_cents: cat.cod_limit_cents, message: 'يرجى زيارة المتجر أو الاتصال به لإتمام طلبيات بهذا الحجم' });
@@ -375,6 +448,21 @@ export function buildApp({ db = openDb(), jwtSecret = process.env.JWT_SECRET } =
     const deliveryCode = cat.requires_delivery_code ? generateDeliveryCode() : null;
 
     let orderId;
+    // Provisional until re-verified inside the transaction below (abuse fix,
+    // JWA-75 QA pass): the eligibility read above happens before `await
+    // charge`, which yields the event loop — a theoretical opening for two
+    // concurrent orders from the same customer to both read
+    // stampGoalReached=true and both get the discount before either's reset
+    // commits, double-spending one earned cycle (see test/api.test.js's
+    // "double-redeem" test for how this was checked: confirmed with an
+    // isolated repro of the same read/await/write shape, not reproduced
+    // end-to-end through this exact route under this test suite's
+    // Promise.all+inject() harness). finalLoyaltyDiscountCents/
+    // finalTotalCents are only settled once we're past the last await, in
+    // the fully synchronous stretch no other request's handler can
+    // interleave with, closing the opening regardless.
+    let finalLoyaltyDiscountCents = loyaltyDiscountCents;
+    let finalTotalCents = totals.total_cents;
     db.exec('BEGIN');
     try {
       // stock out-of-stock check + decrement happen atomically with the order insert
@@ -385,8 +473,19 @@ export function buildApp({ db = openDb(), jwtSecret = process.env.JWT_SECRET } =
           db.prepare('UPDATE products SET stock_qty = stock_qty - ? WHERE id=?').run(l.quantity, l.product_id);
         }
       }
-      const r = db.prepare(`INSERT INTO orders (customer_id,store_id,status,payment_method,payment_status,subtotal_cents,delivery_fee_cents,total_cents,dest_line,dest_lat,dest_lng,dest_landmark,notes,allow_substitution,substitution_notes,delivery_code)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(req.user.id, store.id, 'placed', b.payment_method, pay.status, totals.subtotal_cents, totals.delivery_fee_cents, totals.total_cents, b.address.line, b.address.lat, b.address.lng, b.dest_landmark ?? null, b.notes ?? null, allowSubstitution, b.substitution_notes ?? null, deliveryCode);
+      if (stampGoalReached) {
+        const freshStamp = db.prepare('SELECT count FROM stamps WHERE customer_id=? AND store_id=?').get(req.user.id, store.id);
+        if (freshStamp && freshStamp.count >= store.stamp_goal) {
+          // reward consumed: reset the cycle now, atomically with the order that redeemed it
+          db.prepare("UPDATE stamps SET count=0, updated_at=datetime('now') WHERE customer_id=? AND store_id=?").run(req.user.id, store.id);
+        } else {
+          // a concurrent order already redeemed this cycle between our first read and here
+          finalLoyaltyDiscountCents = 0;
+          finalTotalCents = totals.subtotal_cents + totals.delivery_fee_cents;
+        }
+      }
+      const r = db.prepare(`INSERT INTO orders (customer_id,store_id,status,payment_method,payment_status,subtotal_cents,delivery_fee_cents,total_cents,dest_line,dest_lat,dest_lng,dest_landmark,notes,allow_substitution,substitution_notes,delivery_code,loyalty_discount_cents)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(req.user.id, store.id, 'placed', b.payment_method, pay.status, totals.subtotal_cents, totals.delivery_fee_cents, finalTotalCents, b.address.line, b.address.lat, b.address.lng, b.dest_landmark ?? null, b.notes ?? null, allowSubstitution, b.substitution_notes ?? null, deliveryCode, finalLoyaltyDiscountCents);
       orderId = Number(r.lastInsertRowid);
       for (const l of lines) db.prepare('INSERT INTO order_items (order_id,product_id,name,unit,unit_price_cents,quantity,options_snapshot) VALUES (?,?,?,?,?,?,?)')
         .run(orderId, l.product_id, l.name, l.unit, l.unit_price_cents, l.quantity, l.options_snapshot.length ? JSON.stringify(l.options_snapshot) : null);
@@ -398,7 +497,13 @@ export function buildApp({ db = openDb(), jwtSecret = process.env.JWT_SECRET } =
       throw e;
     }
     const o = db.prepare('SELECT * FROM orders WHERE id=?').get(orderId);
-    return reply.code(201).send({ order: orderView(o, req), eta_minutes: etaMinutes(store.prep_minutes, km) });
+    // simple haversine check against the route midpoint, same honest "best effort" as GET /stores
+    const roadMatch = matchRoadReport(activeRoadReports(), b.address.lat, b.address.lng, store.lat, store.lng);
+    return reply.code(201).send({
+      order: orderView(o, req),
+      eta_minutes: etaMinutes(store.prep_minutes, km) + (roadMatch?.extra_minutes ?? 0),
+      eta_reason: roadMatch?.kind ?? null,
+    });
   });
 
   const canSee = (u, o) =>
@@ -457,6 +562,17 @@ export function buildApp({ db = openDb(), jwtSecret = process.env.JWT_SECRET } =
       // just defense in depth, not the only thing preventing a duplicate row.
       if (o.courier_id != null) {
         db.prepare('INSERT OR IGNORE INTO courier_cash (order_id, amount_cents) VALUES (?,?)').run(o.id, o.total_cents);
+      }
+    }
+    // Wave 3 #2: stamp card progress. Independent of payment method, and of
+    // who performed the transition (courier or admin) — any arrival at
+    // 'delivered' counts. Only stores that opted in (stamp_goal set) track it.
+    if (b.status === 'delivered') {
+      const storeGoal = db.prepare('SELECT stamp_goal FROM stores WHERE id=?').get(o.store_id);
+      if (storeGoal?.stamp_goal != null) {
+        db.prepare(`INSERT INTO stamps (customer_id,store_id,count,updated_at) VALUES (?,?,1,datetime('now'))
+          ON CONFLICT(customer_id,store_id) DO UPDATE SET count = count + 1, updated_at = datetime('now')`)
+          .run(o.customer_id, o.store_id);
       }
     }
     return { order: orderView(db.prepare('SELECT * FROM orders WHERE id=?').get(o.id), req) };

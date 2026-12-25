@@ -108,6 +108,22 @@ const en: Dict = {
   err_invalid_quantity: 'That replacement is not sold in a compatible quantity for this line.', err_already_accepted: 'This line was already substituted.',
   err_substitute_same_as_original: 'Choose a different product than the original.',
   courierCashTab: 'Cash', courierCashOutstanding: 'Cash in hand (not yet remitted)', courierCashNone: 'No outstanding cash — you are all settled up.',
+  // Wave 3 (JWA-74): courier one-tap road report + offline sync queue, merchant stamp-card settings.
+  pendingSync: 'Pending sync', pendingSyncCount: '{n} waiting to sync',
+  reportRoadIssue: 'Road conditions', reportRoadIssueButton: 'Report an issue',
+  reportRoadIssueHint: 'Reports your current (or last known) location. Other couriers and customers near here will see the delay reason.',
+  reportKindClosure: 'Road closed', reportKindCheckpointDelay: 'Checkpoint delay', reportKindPowerOutage: 'Power outage',
+  reportRoadIssueSent: 'Reported — thank you.', err_rate_limited: 'You reported too recently. Please wait before reporting again.',
+  stampCardTitle: 'Stamp card', stampGoalLabel: 'Stamps needed for a reward', stampGoalHint: 'Leave empty to turn off the stamp card for this store. Otherwise, 3–15 delivered orders.',
+  stampRewardLabel: 'Reward value (₪)', stampRewardHint: 'Credited as a discount on the order that reaches the goal.',
+  stampCardSaved: 'Stamp card settings saved.',
+  // Wave 3 (JWA-73): customer-facing eta_reason note (store list/detail/order) and
+  // stamp-card progress (store page + account). Raw server `kind` values only —
+  // closure | checkpoint_delay | power_outage — with a fallback for any other value.
+  etaDelayClosure: 'Delayed — nearby road closure', etaDelayCheckpointDelay: 'Delayed — checkpoint nearby', etaDelayPowerOutage: 'Delayed — power outage nearby', etaDelayOther: 'Delayed — local road conditions',
+  stampProgressCount: '{count} of {goal} stamps', stampProgressReward: 'Reach {goal} to get {reward} off your next order',
+  stampProgressReached: 'Reward ready — applied automatically on your next order', noStampCards: 'No stamp cards yet',
+  loyaltyDiscountApplied: 'Stamp card reward',
 };
 const ar: Dict = {
   appName: 'إلك', welcome: 'جائع؟ نوصّل لك.', login: 'تسجيل الدخول', register: 'إنشاء حساب', email: 'البريد الإلكتروني', password: 'كلمة المرور (8 أحرف على الأقل)', name: 'الاسم الكامل',
@@ -212,6 +228,21 @@ const ar: Dict = {
   err_invalid_quantity: 'هذا البديل غير مطابق في وحدة القياس لهذا الصنف.', err_already_accepted: 'تم استبدال هذا الصنف مسبقاً.',
   err_substitute_same_as_original: 'اختر منتجاً مختلفاً عن الأصلي.',
   courierCashTab: 'النقد', courierCashOutstanding: 'النقد بحوزتك (لم يُسلَّم بعد)', courierCashNone: 'لا يوجد نقد متبقٍ — حسابك مسدد بالكامل.',
+  // الموجة 3 (JWA-74): بلاغ الطريق بلمسة واحدة من المندوب + طابور المزامنة دون اتصال، وإعدادات بطاقة أختام التاجر.
+  pendingSync: 'بانتظار المزامنة', pendingSyncCount: '{n} بانتظار المزامنة',
+  reportRoadIssue: 'حالة الطريق', reportRoadIssueButton: 'الإبلاغ عن مشكلة',
+  reportRoadIssueHint: 'سيتم الإبلاغ بموقعك الحالي (أو آخر موقع معروف). سيرى المندوبون والزبائن القريبون سبب التأخير.',
+  reportKindClosure: 'إغلاق طريق', reportKindCheckpointDelay: 'تأخير عند حاجز', reportKindPowerOutage: 'انقطاع كهرباء',
+  reportRoadIssueSent: 'تم الإبلاغ — شكراً لك.', err_rate_limited: 'لقد أبلغت مؤخراً جداً. يرجى الانتظار قبل الإبلاغ مجدداً.',
+  stampCardTitle: 'بطاقة الأختام', stampGoalLabel: 'عدد الأختام المطلوبة للمكافأة', stampGoalHint: 'اتركه فارغاً لإيقاف بطاقة الأختام لهذا المتجر. وإلا، من 3 إلى 15 طلباً مُسلَّماً.',
+  stampRewardLabel: 'قيمة المكافأة (₪)', stampRewardHint: 'تُحتسب كخصم على الطلب الذي يصل إلى الهدف.',
+  stampCardSaved: 'تم حفظ إعدادات بطاقة الأختام.',
+  // الموجة 3 (JWA-73): سبب التأخير (eta_reason) للزبون في قائمة المتاجر/تفاصيل المتجر/الطلب،
+  // وتقدّم بطاقة الأختام في صفحة المتجر والحساب. قيم `kind` الخام من الخادم فقط.
+  etaDelayClosure: 'تأخير — إغلاق طريق قريب', etaDelayCheckpointDelay: 'تأخير — حاجز قريب', etaDelayPowerOutage: 'تأخير — انقطاع كهرباء قريب', etaDelayOther: 'تأخير — ظروف طريق محلية',
+  stampProgressCount: '{count} من {goal} أختام', stampProgressReward: 'اجمع {goal} أختام لتحصل على خصم {reward} على طلبك القادم',
+  stampProgressReached: 'المكافأة جاهزة — ستُطبّق تلقائياً على طلبك القادم', noStampCards: 'لا توجد بطاقات أختام بعد',
+  loyaltyDiscountApplied: 'مكافأة بطاقة الأختام',
 };
 const dicts: Record<Lang, Dict> = { en, ar };
 
@@ -255,3 +286,9 @@ export function useLang() {
 }
 
 export const errText = (t: (k: string) => string, code: string) => (t('err_' + code) !== 'err_' + code ? t('err_' + code) : t('err_unknown'));
+
+// Maps the server's raw road_report `kind` slug (API.md "Road reports (Wave 3)")
+// to a localized note. Unknown/future kinds fall back to etaDelayOther rather than
+// showing the raw slug or hiding the delay entirely.
+const ETA_REASON_KEYS: Record<string, string> = { closure: 'etaDelayClosure', checkpoint_delay: 'etaDelayCheckpointDelay', power_outage: 'etaDelayPowerOutage' };
+export const etaReasonText = (t: (k: string) => string, reason: string | null | undefined) => (reason ? t(ETA_REASON_KEYS[reason] ?? 'etaDelayOther') : null);

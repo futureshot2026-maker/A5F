@@ -50,7 +50,7 @@ export default function Cart() {
     try {
       // Card payments are off by default (feature flag) until a local gateway is
       // integrated — cash on delivery is the only method offered.
-      const r = await api<{ order: Order }>('POST', '/orders', {
+      const r = await api<{ order: Order; eta_minutes: number; eta_reason: string | null }>('POST', '/orders', {
         store_id: cart.storeId,
         items: cart.lines.map((l) => ({ product_id: l.product.id, quantity: l.quantity, options: l.options.map((o) => o.choice_id) })),
         address: { line: line.trim(), lat: deliveryPos.lat, lng: deliveryPos.lng }, payment_method: 'cash', notes: notes.trim() || undefined,
@@ -60,7 +60,10 @@ export default function Cart() {
         confirm_age: cart.hasAgeRestricted ? true : undefined,
       });
       cart.clear();
-      router.replace({ pathname: '/(customer)/order/[id]', params: { id: r.order.id } });
+      // eta_minutes/eta_reason are only ever returned here, at order-creation time
+      // (see API.md "POST /orders" note) — not persisted on the order row — so this
+      // is the only chance to show them on the tracking screen.
+      router.replace({ pathname: '/(customer)/order/[id]', params: { id: r.order.id, etaMinutes: r.eta_minutes, etaReason: r.eta_reason ?? undefined } });
     } catch (e) { setErr(errText(t, e instanceof ApiError ? e.code : 'unknown')); }
     setBusy(false);
   };

@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, Text, View } from 'react-native';
 import { SearchResult, Store, money } from '../../lib/api';
 import { useApi, useCategories, useLocation } from '../../lib/hooks';
-import { errText, useLang } from '../../lib/i18n';
+import { errText, etaReasonText, useLang } from '../../lib/i18n';
 import { normalizeArabic, stripDiacritics } from '../../lib/search';
 import { Badge, Card, Field, GlyphBadge, Muted, Row, colors } from '../../lib/ui';
 
@@ -21,7 +21,7 @@ function StoreCard({ store }: { store: Store }) {
   const { t } = useLang();
   const blocked = !store.is_open || store.deliverable === false;
   return (
-    <Link href={{ pathname: store.category === 'mall' ? '/(customer)/mall/[id]' : '/(customer)/store/[id]', params: { id: store.id } }} asChild>
+    <Link href={{ pathname: store.category === 'mall' ? '/(customer)/mall/[id]' : '/(customer)/store/[id]', params: { id: store.id, etaMinutes: store.eta_minutes, etaReason: store.eta_reason ?? undefined } }} asChild>
       <Pressable accessibilityRole="button" style={{ opacity: blocked ? 0.55 : 1 }}>
         <Card>
           <Row>
@@ -29,6 +29,7 @@ function StoreCard({ store }: { store: Store }) {
             <Text style={{ color: colors.gold, fontWeight: '700' }}>{store.eta_minutes ? `${store.eta_minutes} ${t('unitMin')}` : ''}</Text>
           </Row>
           <Muted>{store.distance_km != null ? `${store.distance_km} ${t('unitKm')}` : ''} · {t('min')} {money(store.min_order_cents)}</Muted>
+          {store.eta_reason ? <Text style={{ color: colors.gold, fontSize: 12, marginTop: 2 }}>{etaReasonText(t, store.eta_reason)}</Text> : null}
           {store.verified === 1 || store.price_match_pledge === 1 ? (
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
               {store.verified === 1 ? <Badge text={t('verifiedBadge')} tone="ok" /> : null}

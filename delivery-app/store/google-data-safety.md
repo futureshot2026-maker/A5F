@@ -124,3 +124,29 @@ shipped:
 - Alcohol/tobacco: no declaration needed unless
   `store/compliance/licensing-checklist-en.md` §6 is resolved to "yes" —
   not assumed here.
+
+---
+
+## Wave 3 — road reports & stamp card (JWA-72)
+
+**Built and shipped as of 2026-12-25** (same status as
+`apple-app-privacy.md`'s matching section — see `TEAM_LOG.md`'s JWA-72
+entry, 54/54 tests passing).
+
+- **Location (courier/merchant/admin road reports)**: same "Location"
+  data type as already declared, collected the same way (foreground,
+  permission-gated) — no new type. The one thing worth flagging for
+  whoever fills in Google's "shared" questions: `GET /road-reports` has
+  no login requirement, so a report's coordinates and the reporting
+  account's internal id can be read by anyone calling that endpoint
+  directly, not only through the app's own UI by other signed-in users.
+  This is a different access pattern from this app's other location
+  uses (order/courier-tracking locations, which are scoped to the people
+  in that specific delivery) — see
+  `store/legal/privacy-policy-en.md`'s "Location data" section (Wave 3)
+  for the full disclosure. Resolve with Google's current Data Safety
+  field list whether this needs its own note.
+- **Stamp card / loyalty discount**: no new declaration — reuses the
+  existing "Order" data (store, delivered-order history) already
+  declared; the reward is store-funded, not a new payment-provider
+  interaction.
