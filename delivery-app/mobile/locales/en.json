@@ -1,0 +1,5 @@
+{
+  "ios": {
+    "NSLocationWhenInUseUsageDescription": "We use your location to show restaurants near you and to display your order's delivery progress on the map. Location is only used while you are using the app; we never access it in the background."
+  }
+}

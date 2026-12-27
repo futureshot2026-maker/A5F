@@ -1,0 +1,36 @@
+# Fly.io app config for the Elak API server — template only, nothing was run
+# against Fly (`fly launch`/`fly deploy`/`fly volumes create`), per
+# SPEC_PALESTINE.md's "no deploys, no accounts" rule. Replace `app` with a
+# name you actually own on Fly before running anything, and create the
+# volume first: `fly volumes create elak_data --size 1 --region <primary_region>`.
+app = "REPLACE-WITH-YOUR-FLY-APP-NAME"
+primary_region = "REPLACE-WITH-A-FLY-REGION"  # e.g. "fra" (Frankfurt) — pick what's geographically closest to Palestine
+
+[build]
+
+[env]
+  NODE_ENV = "production"
+  PORT = "3000"
+  DB_PATH = "/data/elak/data.sqlite"
+  # JWT_SECRET is NOT set here — secrets never belong in fly.toml (it is
+  # typically committed to git). Set it with:
+  #   fly secrets set JWT_SECRET="$(openssl rand -base64 48)"
+  # Same for CORS_ORIGIN / PAYMENT_PROVIDER if you need non-default values.
+
+[[mounts]]
+  source = "elak_data"
+  destination = "/data/elak"
+
+[http_service]
+  internal_port = 3000
+  force_https = true
+  auto_stop_machines = false
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    interval = "30s"
+    timeout = "3s"
+    grace_period = "5s"
+    method = "GET"
+    path = "/health"
