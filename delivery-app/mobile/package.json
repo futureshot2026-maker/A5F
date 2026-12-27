@@ -34,7 +34,9 @@
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
     "generate:assets": "node scripts/generate-brand-assets.js",
-    "lint": "expo lint"
+    "lint": "expo lint",
+    "start:demo": "EXPO_PUBLIC_DEMO=1 expo start",
+    "start:demo:tunnel": "EXPO_PUBLIC_DEMO=1 expo start --tunnel"
   },
   "private": true
 }
