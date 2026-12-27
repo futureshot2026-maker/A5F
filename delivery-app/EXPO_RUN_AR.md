@@ -35,3 +35,12 @@ cd delivery-app/mobile
 eas build --profile preview --platform android   # ملف APK للتجربة
 ```
 عدّل `eas.json`: ضع عنوان الخادم الحقيقي (HTTPS) مكان `REPLACE-WITH-YOUR-STAGING-API-URL`. هذا يتطلب استضافة الخادم أولاً (انظر `server/DEPLOY.md`). النشر لمتجري Apple وGoogle يحتاج حسابَي المطوّر ومراجعة قانونية للنصوص.
+
+## تثبيت التطبيق على الجوال (ملف يُثبَّت فعلاً)
+- **أندرويد، بلا خادم ولا متجر:** ملف APK بوضع العرض (بيانات تجريبية داخلية):
+  ```bash
+  npm i -g eas-cli && eas login        # حساب Expo مجاني
+  cd delivery-app/mobile && eas build --profile demo --platform android
+  ```
+  بعد انتهاء البناء (سحابياً) يعطيك رابط/QR لتنزيل الـ APK وتثبيته.
+- **آيفون:** لا يوجد تثبيت دائم بدون حساب Apple Developer مدفوع. للتجربة استخدم Expo Go (الطريقة أ).
